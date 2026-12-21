@@ -96,8 +96,8 @@ def test_react_reads_backend_and_receives_file_events(lab, tmp_path, png):
                 assert "exceptionDetails" not in result, result
                 return result["result"].get("value")
 
-            evaluate("document.querySelector('button[aria-controls=generation-modes]').click()")
-            evaluate("[...document.querySelectorAll('#generation-modes button')].find(b=>b.textContent.trim()==='文生视频').click()")
+            assert evaluate("document.querySelector('[data-mode]').dataset.mode") == 't2v'
+            assert not evaluate("!!document.querySelector('#generation-modes')")
             evaluate("""
                 (() => {
                     const box = document.querySelector('textarea');
@@ -118,6 +118,30 @@ def test_react_reads_backend_and_receives_file_events(lab, tmp_path, png):
                     break
                 time.sleep(.1)
             assert evaluate("document.body.innerText.includes('frame_job_')")
+            assert evaluate("document.body.innerText.includes('耗时')")
+            assert evaluate("document.querySelector('[data-mode]').dataset.mode") == 'i2v'
+            assert not evaluate("document.querySelector('[data-mode]').textContent.includes('图生视频')")
+            assert not evaluate("[...document.querySelectorAll('button')].some(b => b.textContent.trim()==='一键重试')")
+            failed = lab.api.post("/api/jobs", json=dict(mode="t2v", prompt="fail", count=1,
+                                  quality="480p", duration_sec=3, aspect_ratio="16:9")).raise_for_status().json()
+            retry = "[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='一键重试')"
+            for _ in range(80):
+                if evaluate("!!" + retry):
+                    break
+                time.sleep(.1)
+            draft = evaluate("document.querySelector('textarea').value")
+            before = lab.api.get("/api/jobs").json()["total"]
+            evaluate("(() => { const b = " + retry + "; b.click(); b.click(); })()")
+            for _ in range(80):
+                if evaluate("document.body.innerText.includes('已重新提交')"):
+                    break
+                time.sleep(.1)
+            data = lab.api.get("/api/jobs").json()
+            assert data["total"] == before + 1 and data["jobs"][0]["seed"] == failed["seed"]
+            assert evaluate("document.querySelector('textarea').value") == draft
+            assert evaluate("document.querySelector('[data-mode]').dataset.mode") == 'i2v'
+            evaluate("document.querySelector('button[title=移除素材]').click()")
+            assert evaluate("document.querySelector('[data-mode]').dataset.mode") == 't2v'
     finally:
         proc.terminate()
         proc.wait(timeout=15)

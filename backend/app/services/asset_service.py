@@ -131,6 +131,19 @@ class Assets:
         finally:
             temp.unlink(missing_ok=True)
 
+    def find_frame(self, name, row):
+        # Reuse earlier releases' frames by name. The filesystem ID also follows renames.
+        if row:
+            known = self.path(row["path"])
+            if known.is_file() and str(known.stat().st_ino) == row["file_id"]:
+                return self.file(known)
+        for path in self.root.rglob("*.png" if row else name):
+            if not visible(path) or not path.is_file():
+                continue
+            if not row or str(path.stat().st_ino) == row["file_id"]:
+                return self.file(self.path(self.rel(path)))
+        return None
+
     def upload(self, file, folder):
         def copy(path):
             with path.open("xb") as out:

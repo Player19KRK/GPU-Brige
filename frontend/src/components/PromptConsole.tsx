@@ -1,11 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronUp,
   Film,
   ImagePlus,
   Plus,
-  Check,
   Loader2,
   Send,
   SlidersHorizontal,
@@ -23,7 +22,7 @@ import {
   SlotMedia,
   WorkflowPreset,
 } from '../types/studio';
-import { getResolutionPreview, MODE_LABELS } from '../lib/format';
+import { getResolutionPreview } from '../lib/format';
 
 interface Props {
   mode: GenerationMode;
@@ -43,7 +42,6 @@ interface Props {
   refVideoSlot: SlotMedia | null;
   submitting: boolean;
   enhancing: boolean;
-  onModeChange: (mode: GenerationMode) => void;
   onPromptChange: (val: string) => void;
   onNegativePromptChange: (val: string) => void;
   onDurationChange: (val: DurationSec) => void;
@@ -60,7 +58,6 @@ interface Props {
   onSubmit: () => void;
 }
 
-const MODES: GenerationMode[] = ['t2v', 'i2v', 'flf2v', 'v2v'];
 const RATIOS: AspectRatio[] = ['16:9', '9:16', '1:1', '4:3'];
 const QUALITIES: { id: QualityTier; label: string }[] = [
   { id: '480p', label: '草稿 480p' },
@@ -197,7 +194,6 @@ export const PromptConsole: React.FC<Props> = ({
   refVideoSlot,
   submitting,
   enhancing,
-  onModeChange,
   onPromptChange,
   onNegativePromptChange,
   onDurationChange,
@@ -214,23 +210,14 @@ export const PromptConsole: React.FC<Props> = ({
   onSubmit,
 }) => {
   const [showAdvanced, setShowAdvanced] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const modeMenu = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!menuOpen) return;
-    const outside = (e: PointerEvent) => { if (!modeMenu.current?.contains(e.target as Node)) setMenuOpen(false); };
-    const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') { setMenuOpen(false); modeMenu.current?.querySelector('button')?.focus(); } };
-    document.addEventListener('pointerdown', outside);
-    document.addEventListener('keydown', escape);
-    return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape); };
-  }, [menuOpen]);
   const modeWorkflows = workflows.filter((w) => w.mode === mode);
   const selectedWorkflow = modeWorkflows.find(w => workflowId ? w.id === workflowId : w.is_default);
-  const guides = !!selectedWorkflow?.supports_image_guides;
+  const guides = mode === 't2v' ? workflows.some(w => w.mode === 'i2v' && w.supports_image_guides)
+    : !!selectedWorkflow?.supports_image_guides;
   const resPreview = getResolutionPreview(quality, aspectRatio, duration, selectedWorkflow?.fps);
 
   const canSubmit =
-    !submitting &&
+    !submitting && !!selectedWorkflow &&
     !(guides && referenceSlot?.uploading) &&
     !startSlot?.uploading &&
     !endSlot?.uploading &&
@@ -255,25 +242,9 @@ export const PromptConsole: React.FC<Props> = ({
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-4 pb-4 pt-8 bg-gradient-to-t from-zinc-50 via-zinc-50/90 to-transparent dark:from-zinc-950 dark:via-zinc-950/90">
       <div className="pointer-events-auto max-w-4xl mx-auto rounded-2xl bg-white/95 dark:bg-zinc-900/95 backdrop-blur-xl shadow-console dark:shadow-console-dark border border-zinc-200/90 dark:border-zinc-800 p-3.5 space-y-3">
-        {/* 顶行：场景模式切换 + 实时分辨率安全预览 */}
+        {/* 顶行：自动识别输入 + 实时分辨率安全预览 */}
         <div className="flex items-center justify-between gap-2 flex-wrap">
-          <div className="flex items-center gap-2">
-            <div ref={modeMenu} className="relative">
-              <button type="button" aria-expanded={menuOpen} aria-controls="generation-modes"
-                onClick={() => setMenuOpen(v => !v)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 px-3 py-1.5 text-xs font-medium dark:border-zinc-700">
-                {MODE_LABELS[mode]}<ChevronUp className="h-3.5 w-3.5" />
-              </button>
-              {menuOpen && <div id="generation-modes" aria-label="生成模式"
-                className="studio-popover absolute bottom-full left-0 z-30 mb-2 min-w-32 rounded-xl border border-zinc-200 bg-white p-1 shadow-lg dark:border-zinc-700 dark:bg-zinc-900">
-                {MODES.filter(m => workflows.some(w => w.mode === m)).map(m =>
-                  <button key={m} type="button" aria-pressed={mode === m}
-                    onClick={() => { onModeChange(m); setMenuOpen(false); modeMenu.current?.querySelector('button')?.focus(); }}
-                    className="flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-sm hover:bg-zinc-100 dark:hover:bg-zinc-800">
-                    {MODE_LABELS[m]}{mode === m && <Check className="h-3.5 w-3.5" />}
-                  </button>)}
-              </div>}
-            </div>
+          <div data-mode={mode} className="flex items-center gap-2">
             {guides && (['start', 'end'] as const).map(slot =>
               <DropSlot key={slot} mini label={slot === 'start' ? '首帧' : '尾帧'} accept="image/*" slotKey={slot}
                 media={slot === 'start' ? startSlot : endSlot} onFile={f => onDropFileToSlot(f, slot)}
@@ -365,7 +336,7 @@ export const PromptConsole: React.FC<Props> = ({
               onFile={f => onDropFileToSlot(f, 'image')} onRemote={m => onDropRemoteAssetToSlot(m, 'image')}
               onClear={() => onClearSlot('image')} />
           )}
-          {((mode === 'i2v' && !guides) || mode === 'flf2v') && (
+          {(((mode === 'i2v' || mode === 't2v') && !guides) || mode === 'flf2v') && (
             <DropSlot
               label="拖入首帧图"
               accept="image/*"

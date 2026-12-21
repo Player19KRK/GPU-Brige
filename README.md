@@ -67,10 +67,19 @@ python bridge.py pair
 flowchart LR
   P["输入配对码"] --> D{"节点和模型齐全？"}
   D -->|缺少| M["按页面清单补齐"] --> R["刷新 ComfyUI 并重新检查"] --> D
-  D -->|齐全| T["选文生视频<br/>480p · 3 秒 · 1 条"] --> F["输入描述并点击生成"] --> V["预览和下载 MP4"]
+  D -->|齐全| T["直接输入提示词<br/>480p · 3 秒 · 1 条"] --> F["输入描述并点击生成"] --> V["预览和下载 MP4"]
 ```
 
 可以试试「固定镜头，晨光透过窗帘，白色陶杯上方的热气轻轻飘动」。仅点击生成才会提交新任务。演示模式使用模拟数据。以后先打开 ComfyUI，再运行 `python bridge.py serve` 或双击 `start.cmd`。用 Ctrl+C 停止前台服务。工作台会恢复先前已排队的任务。
+
+### 续拍与重试
+
+- **自动选模式**　只输入文字即可文生视频。放入参考图、首帧或尾帧后自动图生视频，清空图片即可切回。
+- **截尾帧接力**　从成片提取最后一帧，直接填入下一条的首帧。同一成片重复点击复用已保存的图片。H3 采样时自动补齐尺寸，编码前裁回目标大小。
+- **一键重试**　失败卡片上的按钮会按原提示词、素材路径、工作流、种子及其他参数新建任务，当前草稿不变。原素材被删除时需要先恢复文件。
+- **耗时**　从开始执行算到任务结束，排队时间不计入。批量任务显示整批耗时。
+
+已有安装升级前先等队列清空，停止工作台，更新源码后依次运行 `python bridge.py setup`、`python bridge.py doctor`、`python bridge.py serve`。保留原配置和数据目录，重启后重新配对浏览器。
 
 ## 模型准备
 
@@ -90,7 +99,7 @@ python models.py "C:\ComfyUI\models" --download
 | `text_encoders` | `qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors` |
 | `vae` | `minimax_h3_video_vae_int8_convrot.safetensors`、`minimax_h3_audio_vae_fp32.safetensors` |
 
-刷新或重启 ComfyUI，再运行 `python bridge.py doctor`。它核对队列、16 类节点与 5 项模型名称，不加载权重。模型位于子目录时，请按 ComfyUI 实际枚举名称调整 [H3 工作流](backend/workflows/h3_t2v.json)。缺节点先检查 ComfyUI 版本。显卡不支持相应量化格式时需要换用兼容工作流。`config/test-only.yaml` 和 `*_default.json` 是测试夹具。
+刷新或重启 ComfyUI，再运行 `python bridge.py doctor`。它核对队列、19 类节点与 5 项模型名称，不加载权重。模型位于子目录时，请按 ComfyUI 实际枚举名称调整 [H3 工作流](backend/workflows/h3_t2v.json)。缺节点先检查 ComfyUI 版本。显卡不支持相应量化格式时需要换用兼容工作流。`config/test-only.yaml` 和 `*_default.json` 是测试夹具。
 
 ## 给 Agent 的接口
 

@@ -174,6 +174,11 @@ export class StudioApiClient {
     });
   }
 
+  async retryJob(job: VideoJob): Promise<VideoJob> {
+    if (this.config.demoMode) return mockBackend.createJob(job);
+    return this.request<VideoJob>('/api/jobs/' + encodeURIComponent(job.id) + '/retry', { method: 'POST' });
+  }
+
   async cancelJob(jobId: string): Promise<void> {
     if (this.config.demoMode) return mockBackend.cancelJob(jobId);
     await this.request(`/api/jobs/${encodeURIComponent(jobId)}/cancel`, { method: 'POST' });

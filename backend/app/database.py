@@ -28,6 +28,10 @@ class Database:
                 error TEXT, outputs_json TEXT DEFAULT '[]', created_at TEXT NOT NULL,
                 started_at TEXT, completed_at TEXT
             );
+            CREATE TABLE IF NOT EXISTS extracted_frames (
+                job_id TEXT NOT NULL, output_index INTEGER NOT NULL, path TEXT NOT NULL,
+                file_id TEXT NOT NULL, PRIMARY KEY(job_id, output_index)
+            );
             CREATE INDEX IF NOT EXISTS idx_jobs_created_at ON jobs(created_at DESC);
             CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
         """)
@@ -75,3 +79,4 @@ class Database:
 
     def delete(self, job_id):
         self.conn.execute("DELETE FROM jobs WHERE id=?", (job_id,))
+        self.conn.execute("DELETE FROM extracted_frames WHERE job_id=?", (job_id,))

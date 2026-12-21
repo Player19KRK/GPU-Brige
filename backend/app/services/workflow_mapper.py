@@ -77,7 +77,36 @@ class Mapper:
             inputs[field] = value
         if flow.get("supports_image_guides"):
             self.add_h3_guides(graph, values)
+        if graph.get("h_ref", {}).get("class_type") == "MiniMaxH3ReferenceToVideo":
+            self.align_h3(graph)
         return graph
+
+    @staticmethod
+    def align_h3(graph):
+        # H3 packs 2x2 patches of 16-pixel latents. Pad anchors before sampling
+        # and crop decoded frames to preserve the requested framing and size.
+        canvas = graph["h_ref"]["inputs"]
+        width, height = canvas["width"], canvas["height"]
+        dx, dy = -width % 32, -height % 32
+        if not (dx or dy):
+            return
+        canvas.update(width=width + dx, height=height + dy)
+        x, y = dx // 2, dy // 2
+        for slot in ("start_image", "end_image"):
+            guide = graph.get(slot + "_guide")
+            if not guide:
+                continue
+            graph[slot + "_fit"] = {"class_type": "ImageScale", "inputs": {
+                "image": [slot, 0], "width": width, "height": height,
+                "upscale_method": "lanczos", "crop": "center"}}
+            graph[slot + "_pad"] = {"class_type": "ImagePadForOutpaint", "inputs": {
+                "image": [slot + "_fit", 0], "left": x, "right": dx - x,
+                "top": y, "bottom": dy - y, "feathering": 0}}
+            guide["inputs"]["image"] = [slot + "_pad", 0]
+        video = graph["video"]["inputs"]
+        graph["output_crop"] = {"class_type": "ImageCrop", "inputs": {
+            "image": video["images"], "width": width, "height": height, "x": x, "y": y}}
+        video["images"] = ["output_crop", 0]
 
     @staticmethod
     def add_h3_guides(graph, values):

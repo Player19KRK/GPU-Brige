@@ -58,7 +58,6 @@ export default function App() {
   const [uploadingCount, setUploadingCount] = useState(0);
 
   // 控制台生成参数状态
-  const [mode, setMode] = useState<GenerationMode>('t2v');
   const [prompt, setPrompt] = useState('');
   const [negativePrompt, setNegativePrompt] = useState('');
   const [duration, setDuration] = useState<DurationSec>(3);
@@ -67,7 +66,7 @@ export default function App() {
   const [count, setCount] = useState<BatchCount>(1);
   const [motionStrength, setMotionStrength] = useState(5);
   const [seedText, setSeedText] = useState('');
-  const [workflowId, setWorkflowId] = useState('');
+  const [preferredWorkflow, setWorkflowId] = useState('');
   const [referenceSlot, setReferenceSlot] = useState<SlotMedia | null>(null);
   const [startSlot, setStartSlot] = useState<SlotMedia | null>(null);
   const [endSlot, setEndSlot] = useState<SlotMedia | null>(null);
@@ -152,6 +151,10 @@ export default function App() {
         case 'job_created':
           setJobs((prev) => [event.data, ...prev.filter((j) => j.id !== event.data.id)]);
           break;
+        case 'job_started':
+          setJobs(prev => prev.map(j => j.id === event.data.job_id
+            ? { ...j, status: 'running', started_at: event.data.started_at, stage_text: '准备生成' } : j));
+          break;
         case 'job_progress':
           setJobs((prev) =>
             prev.map((j) =>
@@ -180,8 +183,10 @@ export default function App() {
             )
           );
           pushToast(`生成失败：${event.data.error}`, 'error');
+          void bootstrapData();
           break;
         case 'job_cancelled':
+          void bootstrapData();
           setJobs((prev) =>
             prev.map((j) =>
               j.id === event.data.job_id ? { ...j, status: 'cancelled', stage_text: '已取消' } : j
@@ -249,6 +254,10 @@ export default function App() {
   );
 
   const guidedPreset = workflows.find(w => w.mode === 'i2v' && w.supports_image_guides);
+  const mode: GenerationMode = refVideoSlot ? 'v2v'
+    : endSlot && !guidedPreset ? 'flf2v'
+    : referenceSlot || startSlot || endSlot ? 'i2v' : 't2v';
+  const workflowId = workflows.some(w => w.mode === mode && w.id === preferredWorkflow) ? preferredWorkflow : '';
   const guidedMode = mode === 'i2v' && !!guidedPreset && (!workflowId || workflowId === guidedPreset.id);
 
   // 全局 Ctrl+V 贴图直传并填入当前空槽位
@@ -266,7 +275,7 @@ export default function App() {
             `paste_${Date.now().toString().slice(-6)}.png`,
             { type: file.type || 'image/png' }
           );
-          if (mode === 't2v') { setMode('i2v'); setWorkflowId(''); }
+          setRefVideoSlot(null);
           const targetSlot = mode === 'flf2v' && startSlot && !endSlot ? 'end' : guidedPreset && (mode === 't2v' || guidedMode) ? 'image' : 'start';
           handleDropFileToSlot(namedFile, targetSlot);
           return;
@@ -305,16 +314,20 @@ export default function App() {
       previewUrl: api.resolveMediaUrl(asset.thumbnail_url || asset.file_url),
       mediaType: asset.media_type,
     };
+    setWorkflowId('');
     if (slot === 'ref') {
-      setMode('v2v');
+      if (!workflows.some(w => w.mode === 'v2v')) {
+        pushToast('当前工作流仅支持图片，请在成片上选择截取尾帧', 'info');
+        return;
+      }
+      setReferenceSlot(null);
+      setStartSlot(null);
+      setEndSlot(null);
       setRefVideoSlot(media);
-    } else if (slot === 'end') {
-      setMode(guidedPreset ? 'i2v' : 'flf2v');
-      setWorkflowId('');
-      setEndSlot(media);
     } else {
-      if (mode === 't2v' || mode === 'v2v') { setMode('i2v'); setWorkflowId(''); }
-      if (slot === 'image') { setMode('i2v'); setWorkflowId(''); setReferenceSlot(media); }
+      setRefVideoSlot(null);
+      if (slot === 'end') setEndSlot(media);
+      else if (slot === 'image') setReferenceSlot(media);
       else setStartSlot(media);
     }
     pushToast(`已填入「${asset.name}」`, 'info');
@@ -362,8 +375,19 @@ export default function App() {
     }
   };
 
+  const handleRetryJob = async (job: VideoJob) => {
+    try {
+      const next = await api.retryJob(job);
+      setJobs(prev => prev.some(item => item.id === next.id) ? prev : [next, ...prev]);
+      pushToast('已按原参数重新提交，当前草稿已保留', 'success');
+      return true;
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '重试提交失败，请检查任务队列', 'error');
+      return false;
+    }
+  };
+
   const handleRemixJob = (job: VideoJob) => {
-    setMode(job.mode);
     setPrompt(job.prompt);
     setNegativePrompt(job.negative_prompt);
     setDuration(job.duration_sec);
@@ -388,7 +412,7 @@ export default function App() {
   const handleExtractLastFrame = async (jobId: string, outputIndex: number) => {
     try {
       const frameAsset = await api.extractLastFrame(jobId, outputIndex, currentFolder);
-      setMode('i2v');
+      setRefVideoSlot(null);
       setWorkflowId('');
       setReferenceSlot(null);
       setEndSlot(null);
@@ -398,7 +422,7 @@ export default function App() {
         previewUrl: api.resolveMediaUrl(frameAsset.thumbnail_url || frameAsset.file_url),
         mediaType: 'image',
       });
-      pushToast('已截取尾帧存入素材库，并自动载入首帧槽位', 'success');
+      pushToast('尾帧已载入首帧槽位，同一视频只入库一次', 'success');
       fetchAssets();
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '截取尾帧失败', 'error');
@@ -486,6 +510,7 @@ export default function App() {
               setJobs((prev) => prev.filter((j) => j.id !== id));
               pushToast('已删除任务记录', 'info');
             }}
+            onRetryJob={handleRetryJob}
             onRemixJob={handleRemixJob}
             onExtractLastFrame={handleExtractLastFrame}
             onPreviewVideo={(job, output) => setPreviewTarget({ kind: 'video', job, output })}
@@ -509,7 +534,6 @@ export default function App() {
             refVideoSlot={refVideoSlot}
             submitting={submitting}
             enhancing={enhancing}
-            onModeChange={(next) => { setMode(next); setWorkflowId(''); }}
             onPromptChange={setPrompt}
             onNegativePromptChange={setNegativePrompt}
             onDurationChange={setDuration}

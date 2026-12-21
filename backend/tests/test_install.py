@@ -54,7 +54,7 @@ def test_h3_missing_models_and_nodes(lab):
     cfg = Settings(comfyui_url=lab.comfy, workflows_config=ROOT / "config/h3.yaml")
     report = inspect_workflows(cfg)
     assert not report["ready"]
-    assert report["nodes"] == 16 and len(report["missing_models"]) == 5
+    assert report["nodes"] == 19 and len(report["missing_models"]) == 5
     assert "MiniMaxH3AddGuide" in report["missing_nodes"]
     assert bridge.discover_comfy(int(lab.comfy.rsplit(":", 1)[1])) == lab.comfy
 

@@ -22,6 +22,15 @@ async def create(req: CreateJob, request: Request):
     return state.jobs.create(req)
 
 
+@router.post("/jobs/{jid}/retry", response_model=VideoJob)
+async def retry(jid: str, request: Request):
+    original = request.app.state.db.get(jid)
+    if original["status"] != "failed":
+        raise HTTPException(409, "只有失败的任务可以重试")
+    # Reuse the stored request, including the exact seed, without copying runtime state.
+    return await create(CreateJob.model_validate(original), request)
+
+
 @router.get("/jobs")
 async def listing(request: Request, limit: int = Query(50, ge=1), offset: int = Query(0, ge=0),
                   status: Literal["all", "active", "completed", "failed"] = "all"):
@@ -50,8 +59,25 @@ async def extract(jid: str, req: Extract, request: Request):
     if req.output_index >= len(job["outputs"]):
         raise HTTPException(404, "找不到指定的视频")
     video = safe(s.cfg.output_root, jid + "/" + job["outputs"][req.output_index]["filename"])
-    result = await asyncio.to_thread(s.assets.save, req.target_folder, f"frame_{jid}_{req.output_index}.png",
-                                     lambda dest: last_frame(s.cfg, video, dest))
+    async with s.jobs.frame_lock:
+        key = (jid, req.output_index)
+        row = s.db.conn.execute(
+            "SELECT path,file_id FROM extracted_frames WHERE job_id=? AND output_index=?", key
+        ).fetchone()
+        name = f"frame_{jid}_{req.output_index}.png"
+        existing = await asyncio.to_thread(s.assets.find_frame, name, row)
+        if existing:
+            result = existing
+        elif row:
+            raise HTTPException(410, "该视频的尾帧已存入过素材库，文件已移除，请恢复原图")
+        else:
+            result = await asyncio.to_thread(s.assets.save, req.target_folder, name,
+                                             lambda dest: last_frame(s.cfg, video, dest))
+        path = result["path"]
+        s.db.conn.execute("INSERT OR REPLACE INTO extracted_frames VALUES (?,?,?,?)",
+                          (*key, path, str(s.assets.path(path).stat().st_ino)))
+        if existing:
+            return result
     s.watcher.changed(result["folder"])
     return result
 

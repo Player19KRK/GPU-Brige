@@ -1,4 +1,5 @@
 import io
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
@@ -149,7 +150,16 @@ def test_queue_progress_mp4_and_tail(lab, count):
     res = lab.api.get(out["download_url"], headers={"Range":"bytes=-16"})
     assert res.status_code == 206 and "attachment" in res.headers["content-disposition"]
     assert res.content == lab.video.read_bytes()[-16:]
-    tail = lab.api.post(f"/api/jobs/{jid}/extract-last-frame", json={"output_index":count-1, "target_folder":"tails"}).json()
+    route = f"/api/jobs/{jid}/extract-last-frame"
+    def extract(folder):
+        return lab.api.post(route, json={"output_index": count-1, "target_folder": folder}).raise_for_status().json()
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        tail, second, third = pool.map(extract, ["tails"] * 3)
+    assert tail["path"] == second["path"] == third["path"] == extract("other")["path"]
+    assert len(list(lab.assets.rglob(f"frame_{jid}_{count-1}*.png"))) == 1
+    if count > 1:
+        other = lab.api.post(route, json={"output_index": 0}).raise_for_status().json()
+        assert other["path"] != tail["path"]
     img = Image.open(io.BytesIO(lab.api.get(tail["file_url"]).content))
     assert img.format == "PNG" and img.size == (96, 64) and img.getpixel((10,10))[2] > 220
     with sqlite3.connect(lab.db) as db:
@@ -179,11 +189,33 @@ def test_cancel_and_failure(lab):
         assert lab.api.get("/api/jobs?status=failed").json()["jobs"][0]["id"] == failed
 
 
+def test_retry_failed_snapshot(lab, png):
+    for name in ["first.png", "last.png"]:
+        upload(lab, "retry", name, png)
+    job = submit(lab, prompt="fail", mode="flf2v", negative_prompt="keep this",
+                 start_frame_path="retry/first.png", end_frame_path="retry/last.png",
+                 count=2, seed=2**60 + 3, motion_strength=7, aspect_ratio="9:16")
+    route = "/api/jobs/" + job["id"]
+    for _ in range(80):
+        if lab.api.get(route).json()["status"] == "failed":
+            break
+        time.sleep(.05)
+    retried = lab.api.post(route + "/retry").raise_for_status().json()
+    assert retried["id"] != job["id"] and retried["status"] == "queued"
+    assert lab.api.get(route).json()["status"] == "failed"
+    from app.schemas import CreateJob
+    for field in CreateJob.model_fields:
+        assert retried[field] == job[field]
+    (lab.assets / "retry/first.png").unlink()
+    assert lab.api.post(route + "/retry").status_code == 422
+
+
 def test_static_spa(lab):
     html = lab.api.get("/").text
     assert lab.api.get("/studio/history").text == html
     for path in re.findall(r'(?:src|href)="(/assets/[^"]+)"', html):
         assert lab.api.get(path).is_success
+    assert lab.api.get("/").headers["cache-control"] == "no-cache"
     assert "/assets/" in html and 'id="root"' in html
     assert lab.api.get("/api/unknown").status_code == 404
     assert lab.api.get("/assets/missing.js").status_code == 404

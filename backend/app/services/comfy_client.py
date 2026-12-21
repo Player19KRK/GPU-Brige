@@ -49,7 +49,11 @@ class ComfyClient:
             return None
         status = entry.get("status", {})
         if status.get("status_str") == "error":
-            raise ValueError(f"ComfyUI 执行失败 {status.get('messages', [])}"[:1200])
+            for kind, details in reversed(status.get("messages", [])):
+                if kind == "execution_error":
+                    reason = details.get("exception_message", "节点执行失败").strip()
+                    raise ValueError(f"{details.get('node_type', 'ComfyUI')} · {reason[:320]}")
+            raise ValueError("ComfyUI 执行失败，请查看主机日志")
         for output in entry.get("outputs", {}).values():
             for group in ("videos", "gifs", "images"):
                 for item in output.get(group, []):

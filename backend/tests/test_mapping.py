@@ -106,3 +106,31 @@ def test_h3_reference_and_optional_anchors():
                 else:
                     assert slot + "_guide" not in graph
             assert graph["h_guide"]["inputs"]["conditioning"] == source
+
+
+def test_h3_sampling_grid_and_output_size():
+    from app.config import BASE
+    mapper = Mapper(Settings(workflows_config=BASE.parent / "config/h3.yaml"))
+    for ratios in mapper.matrix.values():
+        for width, height in ratios.values():
+            for mode in ("t2v", "i2v"):
+                flow = mapper.select(mode, None)
+                values = dict(prompt="test", width=width, height=height, frames=121, output_frames=120)
+                if mode == "i2v":
+                    values.update(start_image="a.png", end_image="b.png")
+                graph = mapper.graph(flow, values, 42)
+                ref = graph["h_ref"]["inputs"]
+                assert ref["width"] % 32 == ref["height"] % 32 == 0
+                if width % 32 or height % 32:
+                    crop = graph["output_crop"]["inputs"]
+                    assert (crop["width"], crop["height"]) == (width, height)
+                    assert ref["width"] == width + 2 * crop["x"]
+                    assert ref["height"] == height + 2 * crop["y"]
+                    assert graph["video"]["inputs"]["images"] == ["output_crop", 0]
+                    if mode == "i2v":
+                        for slot in ("start_image", "end_image"):
+                            assert graph[slot + "_guide"]["inputs"]["image"] == [slot + "_pad", 0]
+                            pad = graph[slot + "_pad"]["inputs"]
+                            assert (pad["left"], pad["top"]) == (crop["x"], crop["y"])
+                else:
+                    assert "output_crop" not in graph

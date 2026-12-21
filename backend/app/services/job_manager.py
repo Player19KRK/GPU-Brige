@@ -23,6 +23,7 @@ class Jobs:
         for job_id in state.db.recover():
             self.queue.put_nowait(job_id)
         self.lock = asyncio.Lock()
+        self.frame_lock = asyncio.Lock()
         self.active = None
         self.worker = asyncio.create_task(self.work())
 
@@ -67,7 +68,9 @@ class Jobs:
                 row = s.db.conn.execute("SELECT status FROM jobs WHERE id=?", (job_id,)).fetchone()
                 if not row or row[0] != "queued":
                     continue
-                s.db.update(job_id, status="running", started_at=now())
+                started = now()
+                s.db.update(job_id, status="running", started_at=started)
+                s.hub.emit("job_started", {"job_id": job_id, "started_at": started})
                 s.monitor.wake.set()
                 task = asyncio.create_task(self.run(s.db.get(job_id)))
                 self.active = (job_id, task)

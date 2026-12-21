@@ -149,6 +149,7 @@ export interface ToastMessage {
 export type WsEvent =
   | { type: 'system_status'; data: SystemStatus }
   | { type: 'job_created'; data: VideoJob }
+  | { type: 'job_started'; data: { job_id: string; started_at: string } }
   | {
       type: 'job_progress';
       data: {

@@ -22,9 +22,53 @@ interface Props {
   resolveMediaUrl: (url: string) => string;
   onCancelJob: (jobId: string) => void;
   onDeleteJob: (jobId: string) => void;
+  onRetryJob: (job: VideoJob) => Promise<boolean>;
   onRemixJob: (job: VideoJob) => void;
   onExtractLastFrame: (jobId: string, outputIndex: number) => void;
   onPreviewVideo: (job: VideoJob, output: JobOutput) => void;
+}
+
+function RetryButton({ job, onRetry }: { job: VideoJob; onRetry: Props['onRetryJob'] }) {
+  const [state, setState] = React.useState<'idle' | 'sending' | 'sent'>('idle');
+  const locked = React.useRef(false);
+  const Icon = state === 'sending' ? Loader2 : RotateCcw;
+  return (
+    <button
+      type="button"
+      disabled={state !== 'idle'}
+      onClick={async () => {
+        if (locked.current) return;
+        locked.current = true;
+        setState('sending');
+        const sent = await onRetry(job);
+        locked.current = sent;
+        setState(sent ? 'sent' : 'idle');
+      }}
+      title="按原提示词、素材、工作流和随机种子重新生成，不改动当前草稿"
+      className="shrink-0 inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-60"
+    >
+      <Icon size={14} className={state === 'sending' ? 'animate-spin' : ''} />
+      {state === 'sending' ? '提交中…' : state === 'sent' ? '已重新提交' : '一键重试'}
+    </button>
+  );
+}
+
+function Elapsed({ job }: { job: VideoJob }) {
+  const [now, setNow] = React.useState(Date.now);
+  React.useEffect(() => {
+    if (job.status !== 'running') return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [job.status]);
+  if (!job.started_at || (!job.completed_at && job.status !== 'running')) return null;
+  const end = job.completed_at ? Date.parse(job.completed_at) : now;
+  const seconds = Math.max(0, Math.floor((end - Date.parse(job.started_at)) / 1000));
+  const minutes = Math.floor(seconds / 60);
+  return (
+    <span className="text-[11px] font-medium tabular-nums text-zinc-500 dark:text-zinc-400">
+      {job.count > 1 ? '整批耗时' : '耗时'} {minutes > 0 && minutes + '分'}{seconds % 60}秒
+    </span>
+  );
 }
 
 const SourceBadge: React.FC<{ source: VideoJob['source'] }> = ({ source }) => {
@@ -49,6 +93,7 @@ export const GalleryCanvas: React.FC<Props> = ({
   resolveMediaUrl,
   onCancelJob,
   onDeleteJob,
+  onRetryJob,
   onRemixJob,
   onExtractLastFrame,
   onPreviewVideo,
@@ -105,7 +150,7 @@ export const GalleryCanvas: React.FC<Props> = ({
                       {job.stage_text || (job.status === 'queued' ? '排队等待算力...' : '正在渲染...')}
                     </span>
                     <span className="font-mono font-semibold text-sky-600 dark:text-sky-400">
-                      {job.progress}%
+                      <Elapsed job={job} />　{job.progress}%
                     </span>
                   </div>
                   <div className="h-2 rounded-full bg-zinc-100 dark:bg-zinc-800 overflow-hidden">
@@ -161,6 +206,7 @@ export const GalleryCanvas: React.FC<Props> = ({
                       <span className="text-[11px] font-mono text-zinc-400">
                         {job.width}×{job.height} · {job.duration_sec}s · {job.aspect_ratio}
                       </span>
+                      <Elapsed job={job} />
                       <span className="text-[11px] text-zinc-400">
                         · {formatRelativeTime(job.created_at)}
                       </span>
@@ -195,9 +241,12 @@ export const GalleryCanvas: React.FC<Props> = ({
 
                 {/* 失败 / 取消提示 */}
                 {job.status === 'failed' && (
-                  <div className="flex items-center gap-2 px-3 py-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-xs text-rose-700 dark:text-rose-300">
+                  <div className="flex flex-wrap items-center gap-2 px-3 py-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-xs text-rose-700 dark:text-rose-300">
                     <AlertTriangle className="w-4 h-4 shrink-0" />
-                    <span>生成失败：{job.error || 'ComfyUI 执行异常，请检查大电脑日志'}</span>
+                    <span className="min-w-0 flex-1 basis-48 break-words">生成失败：{job.error?.includes('patchify_video') || (job.error?.includes('shape') && job.error.includes('is invalid for input of size'))
+                      ? '原画面尺寸未对齐，重试时会自动修正'
+                      : job.error || 'ComfyUI 执行异常，请检查大电脑日志'}</span>
+                    <RetryButton job={job} onRetry={onRetryJob} />
                   </div>
                 )}
 

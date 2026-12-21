@@ -485,6 +485,8 @@ export class MockStudioBackend {
     const out = job?.outputs[outputIndex];
     const cleanFolder = targetFolder.replace(/^\/+|\/+$/g, '');
     const name = `tail_${jobId}_${outputIndex}.png`;
+    const existing = this.files.find(f => f.name === name);
+    if (existing) return existing;
     const path = cleanFolder ? `${cleanFolder}/${name}` : name;
     const thumb =
       out?.thumbnail_url ||

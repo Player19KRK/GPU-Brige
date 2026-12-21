@@ -87,7 +87,7 @@ export function SettingsModal({ open, onClose, onSave, config }: Props) {
         ) : report?.ready ? (
           <div className="space-y-2">
             <p className="flex gap-2 items-center font-semibold"><Check size={16}/>已找到 {report.nodes} 类节点和 {report.models} 项模型</p>
-            <p>先选文生视频，输入镜头描述。建议从 480p、3 秒、1 条开始。点击生成后才会提交任务。</p>
+            <p>输入描述即可文生视频。放入参考图、首帧或尾帧后会自动切换到图生视频。建议先试 480p、3 秒、1 条。</p>
           </div>
         ) : report && (
           <div className="space-y-2 break-all">

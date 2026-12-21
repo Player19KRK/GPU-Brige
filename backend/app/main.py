@@ -95,7 +95,8 @@ def create_app(cfg=None):
             file = root / "index.html"
         if not file.is_file():
             raise HTTPException(404, "找不到静态文件，请先构建 frontend/dist")
-        return FileResponse(file)
+        headers = {"Cache-Control": "no-cache"} if file.name == "index.html" else None
+        return FileResponse(file, headers=headers)
 
     return app
 
