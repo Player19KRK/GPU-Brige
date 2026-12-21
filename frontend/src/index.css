@@ -1,0 +1,40 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    overflow: hidden;
+  }
+}
+
+/* 极简滚动条 */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(161, 161, 170, 0.35);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(113, 113, 122, 0.55);
+}
+
+.studio-popover { transform-origin: bottom left; animation: mode-open 150ms ease-out; }
+@keyframes mode-open { from { transform: translateY(7px) scale(.97); opacity: 0; } to { transform: none; opacity: 1; } }
+.guide-slot { transition: transform 180ms cubic-bezier(.2,1.55,.4,1); }
+.guide-slot-over { transform: scale(1.13); }
+@media (prefers-reduced-motion: reduce) {
+  .studio-popover { animation: none; }
+  .guide-slot, .guide-slot-over { transition: none; transform: none; }
+}

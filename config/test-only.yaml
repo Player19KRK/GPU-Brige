@@ -1,0 +1,97 @@
+# Only for the test double. Never select for deployment.
+resolution_matrix:
+  480p:
+    "16:9": [832, 480]
+    "9:16": [480, 832]
+    "1:1":  [640, 640]
+    "4:3":  [640, 480]
+  720p:
+    "16:9": [1280, 720]
+    "9:16": [720, 1280]
+    "1:1":  [960, 960]
+    "4:3":  [960, 720]
+  1080p:
+    "16:9": [1920, 1088]
+    "9:16": [1088, 1920]
+    "1:1":  [1280, 1280]
+    "4:3":  [1440, 1088]
+
+workflows:
+  - id: "i2v_default"
+    name: "Wan2.2 图生视频（主力推荐）"
+    mode: "i2v"
+    description: "单张首帧图生成自然流畅运镜，适合产品展示与镜头延展"
+    template_file: "workflows/i2v_default.json"
+    fps: 16
+    frame_formula: "4k_plus_1"   # frames = duration_sec * fps + 1
+    is_default: true
+    nodes:
+      prompt:          ["6", "text"]
+      negative_prompt: ["7", "text"]
+      start_image:     ["52", "image"]
+      width:           ["50", "width"]
+      height:          ["50", "height"]
+      frames:          ["50", "length"]
+      seed:            ["3", "seed"]
+      # 可选：运动幅度 1..10 映射到目标区间
+      motion_strength:
+        node_id: "3"
+        field: "cfg"
+        min_value: 2.5
+        max_value: 6.5
+
+  - id: "t2v_default"
+    name: "Wan2.2 文生视频（通用）"
+    mode: "t2v"
+    description: "纯文字描述直接生成电影感短视频"
+    template_file: "workflows/t2v_default.json"
+    fps: 16
+    frame_formula: "4k_plus_1"
+    is_default: true
+    nodes:
+      prompt:          ["6", "text"]
+      negative_prompt: ["7", "text"]
+      width:           ["40", "width"]
+      height:          ["40", "height"]
+      frames:          ["40", "length"]
+      seed:            ["3", "seed"]
+
+  - id: "flf2v_default"
+    name: "首尾帧平滑过渡"
+    mode: "flf2v"
+    description: "指定起始帧与结束帧，自动补全中间转场动画"
+    template_file: "workflows/flf2v_default.json"
+    fps: 16
+    frame_formula: "4k_plus_1"
+    is_default: true
+    nodes:
+      prompt:          ["6", "text"]
+      negative_prompt: ["7", "text"]
+      start_image:     ["52", "image"]
+      end_image:       ["53", "image"]
+      width:           ["50", "width"]
+      height:          ["50", "height"]
+      frames:          ["50", "length"]
+      seed:            ["3", "seed"]
+
+  - id: "v2v_default"
+    name: "视频风格重绘（V2V）"
+    mode: "v2v"
+    description: "保持原视频运镜与结构，替换画面光影或材质风格"
+    template_file: "workflows/v2v_default.json"
+    fps: 16
+    frame_formula: "4k_plus_1"
+    is_default: true
+    nodes:
+      prompt:          ["6", "text"]
+      negative_prompt: ["7", "text"]
+      reference_video: ["60", "video"]
+      width:           ["50", "width"]
+      height:          ["50", "height"]
+      frames:          ["50", "length"]
+      seed:            ["3", "seed"]
+      motion_strength:
+        node_id: "3"
+        field: "denoise"
+        min_value: 0.35
+        max_value: 0.85

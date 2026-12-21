@@ -1,0 +1,32 @@
+import httpx
+from fastapi import APIRouter, Request, HTTPException
+from check_comfy import inspect_workflows
+
+from ..schemas import SystemStatus, WorkflowPreset
+
+router = APIRouter(prefix="/api")
+
+
+@router.get("/system/ping")
+async def ping():
+    return {"ok": True}
+
+
+@router.get("/system/status", response_model=SystemStatus)
+async def status(request: Request):
+    return await request.app.state.monitor.status()
+
+
+@router.get("/workflows", response_model=dict[str, list[WorkflowPreset]], response_model_exclude_unset=True)
+async def workflows(request: Request):
+    keys = ("id", "name", "mode", "description", "fps", "is_default", "supports_image_guides")
+    return {"workflows": [{k: flow[k] for k in keys if k in flow} for flow in request.app.state.mapper.flows.values()]}
+
+
+
+@router.get("/system/readiness")
+def readiness(request: Request):
+    try:
+        return inspect_workflows(request.app.state.cfg)
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(503, "请先启动 ComfyUI 并核对本地端口") from exc

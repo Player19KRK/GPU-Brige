@@ -1,0 +1,77 @@
+{
+  "3": {
+    "class_type": "KSampler",
+    "inputs": {
+      "seed": 0,
+      "cfg": 4,
+      "denoise": 0.65,
+      "positive": [
+        "6",
+        0
+      ],
+      "negative": [
+        "7",
+        0
+      ],
+      "latent_image": [
+        "50",
+        0
+      ]
+    }
+  },
+  "6": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "text": ""
+    }
+  },
+  "7": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "text": ""
+    }
+  },
+  "50": {
+    "class_type": "StudioPlaceholder",
+    "_meta": {
+      "title": "替换为真实视频工作流"
+    },
+    "inputs": {
+      "width": 1280,
+      "height": 720,
+      "length": 81,
+      "input_52": [
+        "52",
+        0
+      ],
+      "input_53": [
+        "53",
+        0
+      ]
+    }
+  },
+  "52": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": ""
+    }
+  },
+  "53": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": ""
+    }
+  },
+  "90": {
+    "class_type": "VHS_VideoCombine",
+    "inputs": {
+      "images": [
+        "3",
+        0
+      ],
+      "frame_rate": 16,
+      "format": "video/h264-mp4",
+      "save_output": true
+    }
+  }
+}

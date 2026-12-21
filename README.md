@@ -1,0 +1,127 @@
+# GPU-Brige
+
+把装有 **ComfyUI** 的 GPU 电脑变成自己的视频工作台。用笔记本或手机浏览器上传参考图、写提示词、看进度、下载 MP4。也可以让 Agent 通过 MCP 提交和管理任务。
+
+**想交给 Agent？** 把本仓库链接和这句话一起发给它。
+
+> 请先读 AGENTS.md，帮我部署 GPU-Brige。复用已有 ComfyUI，自动检查环境、网络和模型。遇到登录、安装授权、大文件下载或必须由我决定的事情再问我。先验收连接，不要自动生成视频。
+
+[Agent 部署说明](AGENTS.md) · [三步启动](#三步启动) · [模型准备](#模型准备) · [常见问题](#常见问题)
+
+```mermaid
+flowchart LR
+  U["浏览器<br/>素材与提示词"] <-->|"本机或 NetBird 私网"| S
+  A["Agent · MCP"] <-->|"任务和进度"| S
+  subgraph GPU["GPU 电脑"]
+    S["GPU-Brige<br/>网页与队列"] <-->|"本机 API"| C["ComfyUI<br/>H3 工作流"]
+    S --> V["素材库与 MP4"]
+  end
+```
+
+内置 MiniMax H3 文生视频、图生视频、外观参考图与可选首尾帧。支持 3–8 秒、24 fps、480p / 720p / 1080p。实际可用规格取决于显存、驱动和模型兼容性。单人或互相信任的小组共用一套素材和任务，配对成员拥有完整操作权限。
+
+## 三步启动
+
+### 1　选一台 GPU 电脑
+
+Windows 优先。需要 [ComfyUI](https://docs.comfy.org/installation/system_requirements)、Python 3.10+、Node.js 22 LTS 或更新的兼容版本、npm、FFmpeg 和 FFprobe。已有 ComfyUI 就启动它，不用重装。下载仓库 ZIP 并解压，或用 Git 克隆。在项目根目录打开 PowerShell。
+
+| 用法 | GPU 电脑上的命令 |
+| --- | --- |
+| 只在本机使用 | `.\deploy.ps1 -Role Local -InstallMissing -Start` |
+| 从另一台设备访问 | `.\deploy.ps1 -Role Host -InstallMissing -Start` |
+
+`-InstallMissing` 通过 WinGet 补齐缺少的基础工具。**尚未安装 ComfyUI** 才加 `-InstallComfy`，按桌面向导完成首次安装并启动。模型需另行准备。已有工具时可去掉安装参数。脚本不会修改系统执行策略、开放公网端口或设置开机自启。
+
+<details>
+<summary>已备好依赖，或无法运行 PowerShell 脚本</summary>
+
+在 GPU 电脑逐条运行。只在本机用时，跳过第一行，并去掉第二行的 `--netbird`。
+
+```text
+python bridge.py network
+python bridge.py setup --netbird
+python bridge.py doctor
+python bridge.py serve
+```
+
+`setup` 在独立的 `.venv` 安装依赖，编译前端并创建 `backend/.env`，重跑保留已有配置。自动检测本机 8188 和 8000 的 ComfyUI 队列。自定义端口可在首次 setup 加 `--comfy-port 端口号`。已安装后可用 `python bridge.py configure --netbird --comfy-port 端口号` 切换到远程，或 `python bridge.py configure --local` 切回本机，随后重启工作台。可加 `--port` 指定工作台端口。
+
+</details>
+
+### 2　打开工作台并配对
+
+保留运行窗口。浏览器打开终端显示的地址，默认端口 8765，占用时以实际输出为准。远程使用时两台设备都要登录同一个获准访问的 [NetBird 网络](https://netbird.io/)。远端只需 NetBird 和浏览器，不用装 ComfyUI。Windows 客户端也可以运行 `.\deploy.ps1 -Role Client -InstallMissing` 自动发现默认端口的工作台，多台设备时加 `-Peer 主机的NetBird地址`。
+
+在 **GPU 电脑** 的项目目录另开一个终端，运行下面这一行。
+
+```text
+python bridge.py pair
+```
+
+把显示的码填入网页。10 分钟内有效，仅用一次，重新生成会替换上一个码。配对后浏览器使用 HttpOnly 会话，12 小时或服务重启后重新配对。不要将配对码发到聊天、截图或工单中。
+
+### 3　按网页提示开始创作
+
+```mermaid
+flowchart LR
+  P["输入配对码"] --> D{"节点和模型齐全？"}
+  D -->|缺少| M["按页面清单补齐"] --> R["刷新 ComfyUI 并重新检查"] --> D
+  D -->|齐全| T["选文生视频<br/>480p · 3 秒 · 1 条"] --> F["输入描述并点击生成"] --> V["预览和下载 MP4"]
+```
+
+可以试试「固定镜头，晨光透过窗帘，白色陶杯上方的热气轻轻飘动」。仅点击生成才会提交新任务。演示模式使用模拟数据。以后先打开 ComfyUI，再运行 `python bridge.py serve` 或双击 `start.cmd`。用 Ctrl+C 停止前台服务。工作台会恢复先前已排队的任务。
+
+## 模型准备
+
+本仓库只含工作流与[固定版本清单](config/models.json)。默认配置需要支持 H3 的 ComfyUI 和 [Comfy-Org/MiniMax-H3](https://huggingface.co/Comfy-Org/MiniMax-H3) 中的 5 个文件，全部缺少时约 **42.03 GB**，还要预留 ComfyUI、缓存和成片空间。文件大小不等于显存要求。
+
+先将下方示例路径换成实际的 **ComfyUI 模型根目录**。第一行只列缺项。确认模型使用条款、空间和流量后再用第二行。已有同名文件不会被覆盖。下载支持续传，成功后校验 SHA-256。给已有文件做完整校验可加 `--verify`。
+
+```powershell
+python models.py "C:\ComfyUI\models"
+python models.py "C:\ComfyUI\models" --download
+```
+
+| 相对目录 | 文件 |
+| --- | --- |
+| `diffusion_models` | `minimax_h3_ref2va_pruned_int8_convrot.safetensors` |
+| `loras` | `pika_h3_flex_ref2va_v1_bf16.safetensors` |
+| `text_encoders` | `qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors` |
+| `vae` | `minimax_h3_video_vae_int8_convrot.safetensors`、`minimax_h3_audio_vae_fp32.safetensors` |
+
+刷新或重启 ComfyUI，再运行 `python bridge.py doctor`。它核对队列、16 类节点与 5 项模型名称，不加载权重。模型位于子目录时，请按 ComfyUI 实际枚举名称调整 [H3 工作流](backend/workflows/h3_t2v.json)。缺节点先检查 ComfyUI 版本。显卡不支持相应量化格式时需要换用兼容工作流。`config/test-only.yaml` 和 `*_default.json` 是测试夹具。
+
+## 给 Agent 的接口
+
+在 GPU 主机将下方 stdio 命令注册到支持 MCP 的 Agent。替换成实际绝对路径。启动器从本机读取密钥，不需要在 JSON 里填写令牌。
+
+```json
+{
+  "mcpServers": {
+    "gpu-brige": {
+      "command": "python",
+      "args": ["C:/tools/GPU-Brige/bridge.py", "mcp"]
+    }
+  }
+}
+```
+
+先调用 `get_studio_status`，再按需使用 `list_remote_assets`、`upload_local_asset`、`generate_video`、`get_job_status`、`download_job_outputs`、`extract_last_frame`。另有 `delete_remote_assets` 与 `enhance_video_prompt`。远程 MCP 客户端可在独立环境安装 `mcp-bridge/requirements.txt`，用本机密钥管理器注入 `COMFY_STUDIO_URL` 与 `COMFY_STUDIO_TOKEN` 后启动 `mcp-bridge/server.py`。普通浏览器无需这些变量。
+
+## 常见问题
+
+| 遇到的情况 | 下一步 |
+| --- | --- |
+| 只看到 127.0.0.1 | 先完成 NetBird 登录，再用 `python bridge.py configure --netbird`，重启工作台 |
+| NetBird 登录或端口冲突 | 在出错端执行 `python bridge.py network`。它会选择空闲 UDP 端口；有浏览器登录时由本人完成。别关闭现有远控程序 |
+| 登录后显示 0 个已连接设备 | 先从另一端访问网页，再查 `netbird status -d` 的握手和中继；确认双方网络策略允许访问工作台端口 |
+| 网页 401 或换了浏览器 | 重新运行 `python bridge.py pair`，输入最新配对码 |
+| 工作台正常但 ComfyUI 离线 | 检查 GPU 主机 ComfyUI 实际端口，运行 `python bridge.py doctor` |
+| 缺少模型或生成失败 | 对照向导缺项、显卡支持与 ComfyUI 日志。先试单条 480p，确认原任务状态后再重试 |
+
+## 数据与开发
+
+仅供本机或受信任的私网使用。默认不对外开放 ComfyUI。配对成员可以查看、下载和删除共用素材。媒体、SQLite、缩略图和输出保存在 `backend/data/`，ComfyUI 也可能保留自己的输入与输出。可选的外部提示词服务默认关闭，填入 `LLM_API_BASE`、`LLM_API_KEY` 和 `LLM_MODEL` 后，使用润色会把提示词发给指定服务。
+
+前端在 `frontend/src`，FastAPI 后端在 `backend/app`。先运行 setup，然后在 Windows 执行 `.venv\Scripts\python.exe -m pytest backend/tests -q`。测试使用临时目录和模拟 ComfyUI，不需要 GPU。提交前检查 `git diff --cached`，不要提交运行目录、密钥、模型或个人素材。

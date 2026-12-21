@@ -1,0 +1,168 @@
+{
+  "h_unet": {
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+      "weight_dtype": "default"
+    }
+  },
+  "h_pika": {
+    "class_type": "LoraLoaderModelOnly",
+    "inputs": {
+      "model": [
+        "h_unet",
+        0
+      ],
+      "lora_name": "pika_h3_flex_ref2va_v1_bf16.safetensors",
+      "strength_model": 1.0
+    }
+  },
+  "h_clip": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+      "clip_name": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+      "type": "minimax",
+      "device": "default"
+    }
+  },
+  "h_vae": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "minimax_h3_video_vae_int8_convrot.safetensors"
+    }
+  },
+  "h_audio_vae": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "minimax_h3_audio_vae_fp32.safetensors"
+    }
+  },
+  "h_ref": {
+    "class_type": "MiniMaxH3ReferenceToVideo",
+    "inputs": {
+      "clip": [
+        "h_clip",
+        0
+      ],
+      "vae": [
+        "h_vae",
+        0
+      ],
+      "audio_vae": [
+        "h_audio_vae",
+        0
+      ],
+      "prompt": "",
+      "width": 864,
+      "height": 1536,
+      "length": 73,
+      "ref_image_size": "match"
+    }
+  },
+  "h_noise": {
+    "class_type": "RandomNoise",
+    "inputs": {
+      "noise_seed": 32748193
+    }
+  },
+  "h_guide": {
+    "class_type": "BasicGuider",
+    "inputs": {
+      "model": [
+        "h_pika",
+        0
+      ],
+      "conditioning": [
+        "h_ref",
+        0
+      ]
+    }
+  },
+  "h_pick": {
+    "class_type": "KSamplerSelect",
+    "inputs": {
+      "sampler_name": "lcm"
+    }
+  },
+  "h_sigmas": {
+    "class_type": "ManualSigmas",
+    "inputs": {
+      "sigmas": "1.0, 0.972973, 0.923077, 0.8, 0.571429, 0.333333, 0.0"
+    }
+  },
+  "film": {
+    "class_type": "SamplerCustomAdvanced",
+    "inputs": {
+      "noise": [
+        "h_noise",
+        0
+      ],
+      "guider": [
+        "h_guide",
+        0
+      ],
+      "sampler": [
+        "h_pick",
+        0
+      ],
+      "sigmas": [
+        "h_sigmas",
+        0
+      ],
+      "latent_image": [
+        "h_ref",
+        1
+      ]
+    }
+  },
+  "frames": {
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": [
+        "film",
+        0
+      ],
+      "vae": [
+        "h_vae",
+        0
+      ]
+    }
+  },
+  "video": {
+    "class_type": "CreateVideo",
+    "inputs": {
+      "images": [
+        "trim",
+        0
+      ],
+      "fps": 24,
+      "bit_depth": "auto",
+      "color_space": "sRGB",
+      "chroma_subsampling": "auto",
+      "codec": "none"
+    }
+  },
+  "save": {
+    "class_type": "SaveVideo",
+    "inputs": {
+      "video": [
+        "video",
+        0
+      ],
+      "filename_prefix": "ComfyVideoStudio/H3",
+      "format": "mp4",
+      "format.codec": "h264"
+    }
+  },
+  "trim": {
+    "class_type": "ImageFromBatch",
+    "inputs": {
+      "image": [
+        "frames",
+        0
+      ],
+      "batch_index": 0,
+      "length": 72
+    }
+  }
+}

@@ -1,0 +1,78 @@
+resolution_matrix:
+  480p:
+    '16:9':
+    - 832
+    - 480
+    '9:16':
+    - 480
+    - 832
+    '1:1':
+    - 640
+    - 640
+    '4:3':
+    - 640
+    - 480
+  720p:
+    '16:9':
+    - 1280
+    - 720
+    '9:16':
+    - 720
+    - 1280
+    '1:1':
+    - 960
+    - 960
+    '4:3':
+    - 960
+    - 720
+  1080p:
+    '16:9':
+    - 1920
+    - 1088
+    '9:16':
+    - 1088
+    - 1920
+    '1:1':
+    - 1280
+    - 1280
+    '4:3':
+    - 1440
+    - 1088
+workflows:
+- id: h3_t2v
+  name: MiniMax H3 文生视频
+  mode: t2v
+  description: 24 fps · H.264 MP4
+  fps: 24
+  is_default: true
+  frame_formula: 4k_plus_1
+  template_file: workflows/h3_t2v.json
+  nodes: &id001
+    prompt:
+    - h_ref
+    - prompt
+    width:
+    - h_ref
+    - width
+    height:
+    - h_ref
+    - height
+    frames:
+    - h_ref
+    - length
+    seed:
+    - h_noise
+    - noise_seed
+    output_frames:
+    - trim
+    - length
+- id: h3_i2v
+  name: MiniMax H3 图生视频
+  mode: i2v
+  description: 外观参考图和可选的首尾帧 · 24 fps
+  fps: 24
+  is_default: true
+  frame_formula: 4k_plus_1
+  template_file: workflows/h3_t2v.json
+  nodes: *id001
+  supports_image_guides: true
