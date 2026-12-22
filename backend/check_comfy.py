@@ -17,8 +17,10 @@ def inspect_workflows(cfg):
             for key, value in node["inputs"].items():
                 if isinstance(value, str) and value.lower().endswith((".safetensors", ".ckpt", ".gguf", ".pth")):
                     models.add((cls, key, value))
+        if flow.get("frame_formula") == "17n_plus_5":
+            classes.update(("BlockSparseAttention", "BasicScheduler"))
         if flow.get("supports_image_guides"):
-            classes.update(("LoadImage", "MiniMaxH3AddGuide", "ImageScale", "ImagePadForOutpaint", "ImageCrop"))
+            classes.update(("LoadImage", "MiniMaxH3AddGuide", "ImageScale", "PadImageNode", "ImageCrop"))
     with httpx.Client(base_url=cfg.comfyui_url, timeout=15, trust_env=False) as http:
         queue = http.get("/queue").raise_for_status().json()
         if not {"queue_running", "queue_pending"} <= queue.keys():

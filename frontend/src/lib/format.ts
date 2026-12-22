@@ -32,13 +32,14 @@ export function getResolutionPreview(
   quality: QualityTier,
   ratio: AspectRatio,
   duration: DurationSec,
-  fps = 16
+  fps = 16,
+  matrix?: typeof RESOLUTION_MATRIX
 ): { width: number; height: number; frames: number } {
-  const [width, height] = RESOLUTION_MATRIX[quality][ratio];
+  const [width, height] = (matrix ?? RESOLUTION_MATRIX)[quality][ratio];
   return {
     width,
     height,
-    frames: duration * fps + 1,
+    frames: matrix ? duration * fps : duration * fps + 1,
   };
 }
 

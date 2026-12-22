@@ -18,7 +18,14 @@ flowchart LR
   end
 ```
 
-内置 MiniMax H3 文生视频、图生视频、外观参考图与可选首尾帧。支持 3–8 秒、24 fps、480p / 720p / 1080p。实际可用规格取决于显存、驱动和模型兼容性。单人或互相信任的小组共用一套素材和任务，配对成员拥有完整操作权限。
+内置 MiniMax H3 文生视频、图生视频、外观参考图与可选首尾帧。支持 4–15 秒、24 fps、480p / 720p / 1080p。480p 和 720p 使用 832×480 和 1344×768 画布，去除对齐边缘后输出精确横竖比例。1080p 仅保留 4–5 秒实验直采。生成档位与分辨率独立，快速用 Pika 6 步和 SOL，均衡默认用 Pika 6 步全注意力，质量用裁剪版 H3 20 步和 SOL。通过 API 的 generation_profile 传 fast、balanced 或 quality。实际可用规格取决于显存、驱动和模型兼容性。单人或互相信任的小组共用一套素材和任务，配对成员拥有完整操作权限。
+
+## 参考图与素材库
+
+- 最多可添加 9 张参考图。默认「主图 + 拼合」保留主图，其他图片至少有两张时合成一张。也可以选择「独立参考」或「智能拼合」。展开图片可换主图，点击「预览拼合」可检查自动裁边。
+- 在素材库空白处拖动框选，或右键选择「智能合并」处理当前文件夹，不含子文件夹。确认后，GPU 主机用原图合成最大 1920 × 1080 的等比拼图。原图保留并折叠，单击拼图即可展开。
+- 右键选择「检查重复图片」。每组左侧显示建议保留的版本，优先比较总像素数，像素数相同再估算清晰度。点击右侧小图打开滑块对比，左右键切图，上下键换组，滚轮缩放，按 Esc 返回。
+- 「高度相似」的图可能有文字、颜色或角度差异。合并时可选「仅本次跳过」保留原文件。确认永久删除会影响所有配对成员及引用这些文件的历史任务。
 
 ## 三步启动
 
@@ -67,7 +74,7 @@ python bridge.py pair
 flowchart LR
   P["输入配对码"] --> D{"节点和模型齐全？"}
   D -->|缺少| M["按页面清单补齐"] --> R["刷新 ComfyUI 并重新检查"] --> D
-  D -->|齐全| T["直接输入提示词<br/>480p · 3 秒 · 1 条"] --> F["输入描述并点击生成"] --> V["预览和下载 MP4"]
+  D -->|齐全| T["直接输入提示词<br/>480p · 5 秒 · 1 条"] --> F["输入描述并点击生成"] --> V["预览和下载 MP4"]
 ```
 
 可以试试「固定镜头，晨光透过窗帘，白色陶杯上方的热气轻轻飘动」。仅点击生成才会提交新任务。演示模式使用模拟数据。以后先打开 ComfyUI，再运行 `python bridge.py serve` 或双击 `start.cmd`。用 Ctrl+C 停止前台服务。工作台会恢复先前已排队的任务。
@@ -99,7 +106,7 @@ python models.py "C:\ComfyUI\models" --download
 | `text_encoders` | `qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors` |
 | `vae` | `minimax_h3_video_vae_int8_convrot.safetensors`、`minimax_h3_audio_vae_fp32.safetensors` |
 
-刷新或重启 ComfyUI，再运行 `python bridge.py doctor`。它核对队列、19 类节点与 5 项模型名称，不加载权重。模型位于子目录时，请按 ComfyUI 实际枚举名称调整 [H3 工作流](backend/workflows/h3_t2v.json)。缺节点先检查 ComfyUI 版本。显卡不支持相应量化格式时需要换用兼容工作流。`config/test-only.yaml` 和 `*_default.json` 是测试夹具。
+刷新或重启 ComfyUI，再运行 `python bridge.py doctor`。它核对队列、23 类节点与 5 项模型名称，不加载权重。模型位于子目录时，请按 ComfyUI 实际枚举名称调整 [H3 工作流](backend/workflows/h3_t2v.json)。缺节点先检查 ComfyUI 版本。显卡不支持相应量化格式时需要换用兼容工作流。`config/test-only.yaml` 和 `*_default.json` 是测试夹具。
 
 ## 给 Agent 的接口
 
@@ -127,6 +134,7 @@ python models.py "C:\ComfyUI\models" --download
 | 登录后显示 0 个已连接设备 | 先从另一端访问网页，再查 `netbird status -d` 的握手和中继；确认双方网络策略允许访问工作台端口 |
 | 网页 401 或换了浏览器 | 重新运行 `python bridge.py pair`，输入最新配对码 |
 | 工作台正常但 ComfyUI 离线 | 检查 GPU 主机 ComfyUI 实际端口，运行 `python bridge.py doctor` |
+| SOL 注意力 | 快速和质量依赖 BlockSparseAttention 及兼容内核。均衡使用全注意力。质量走 BasicScheduler 和 res_multistep，耗时更长，建议先试 5 秒 |
 | 缺少模型或生成失败 | 对照向导缺项、显卡支持与 ComfyUI 日志。先试单条 480p，确认原任务状态后再重试 |
 
 ## 数据与开发

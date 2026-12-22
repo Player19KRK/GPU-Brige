@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 import secrets
 import shutil
@@ -16,6 +17,12 @@ from .workflow_mapper import REQUIRED, SLOTS
 log = logging.getLogger(__name__)
 
 
+def record_h3(data_dir, jid, index, stage, stats):
+    entry = dict(time=now(), job_id=jid, index=index, stage=stage, **stats)
+    with (data_dir / "h3.jsonl").open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps(entry) + "\n")
+
+
 class Jobs:
     def __init__(self, state):
         self.s = state
@@ -27,13 +34,15 @@ class Jobs:
         self.active = None
         self.worker = asyncio.create_task(self.work())
 
-    def create(self, req):
+    def create(self, req, *, retry=False):
         s = self.s
         flow = s.mapper.select(req.mode, req.workflow_id)
         params = req.model_dump()
         guides = flow.get("supports_image_guides", False)
         if guides and not any((req.reference_image_path, req.start_frame_path, req.end_frame_path)):
             raise HTTPException(422, "请添加参考图、首帧或尾帧")
+        if flow.get("frame_formula") == "17n_plus_5" and (req.reference_video_path or (not guides and (req.start_frame_path or req.end_frame_path))):
+            raise HTTPException(422, "H3 图片请用图生视频模式，当前模板未接入参考视频")
         if req.reference_image_path and not guides:
             raise HTTPException(422, "当前工作流不支持外观参考图")
         for key, slot in SLOTS.items():
@@ -47,7 +56,19 @@ class Jobs:
             if not path.is_file() or media.TYPES.get(path.suffix.lower()) != typ:
                 raise HTTPException(422, f"素材不存在或类型错误 {slot}")
             params[slot] = s.assets.rel(path)
-        width, height, frames = s.mapper.dimensions(flow, req)
+        if req.extra_reference_paths and not req.reference_image_path:
+            raise HTTPException(422, "多参考图需要先指定第一张参考图")
+        for index, value in enumerate(req.extra_reference_paths):
+            path = s.assets.path(value)
+            if not path.is_file() or media.TYPES.get(path.suffix.lower()) != "image":
+                raise HTTPException(422, f"参考图 {index + 2} 不存在或类型错误")
+            params["extra_reference_paths"][index] = s.assets.rel(path)
+        width, height, frames = s.mapper.dimensions(flow, req, retry=retry)
+        if "generation_profiles" in flow:
+            if req.sol_attention and "generation_profile" not in req.model_fields_set:
+                params["generation_profile"] = "fast"
+            params["sol_attention"] = flow["generation_profiles"][params["generation_profile"]]["sol"]
+            params["direct_1080"] = req.quality == "1080p"
         created = now()
         job = dict(params, id="job_" + created[:10].replace("-", "") + "_" + uuid4().hex[:16],
                    workflow_id=flow["id"], seed=req.seed if req.seed is not None else secrets.randbits(32),
@@ -112,6 +133,17 @@ class Jobs:
 
             report(0, "准备提交工作流")
             graph = s.mapper.graph(flow, values, seed)
+            sample = {}
+            if "audio_trim" in graph:
+                canvas = graph["h_ref"]["inputs"]
+                sample = dict(sample_width=canvas["width"], sample_height=canvas["height"],
+                              sample_frames=canvas["length"], sample_duration_sec=canvas["length"] / job["fps"])
+                record_h3(s.cfg.data_dir, jid, i, "sampling", dict(
+                    sample, generation_profile=values["generation_profile"], sampler=graph["h_pick"]["inputs"]["sampler_name"],
+                    schedule=graph["h_sigmas"]["inputs"], vae=graph["h_vae"]["inputs"]["vae_name"],
+                    model=graph["h_unet"]["inputs"]["unet_name"], lora=graph.get("h_pika", {}).get("inputs", {}).get("lora_name"),
+                    sol_attention="sparse" in graph, ref_image_size=job["ref_image_size"],
+                    direct_1080=job["direct_1080"], quality=job["quality"]))
             filename = f"{jid}_{i}.mp4"
             dest = directory / filename
             temp = directory / (filename + ".tmp")
@@ -126,17 +158,22 @@ class Jobs:
             thumb = directory / f"{dest.stem}_thumb.jpg"
             def metadata():
                 media.thumbnail(s.cfg, dest, thumb)
-                return media.probe(s.cfg, dest)
+                if sample:
+                    return media.h3_output(s.cfg, dest, job)
+                width, height, duration = media.probe(s.cfg, dest)
+                return dict(width=width, height=height, duration_sec=duration)
             # Let the file handles close before an overlapping delete can remove the folder.
             probe_task = asyncio.create_task(asyncio.to_thread(metadata))
             try:
-                width, height, duration = await asyncio.shield(probe_task)
+                actual = await asyncio.shield(probe_task)
             finally:
                 await probe_task
             url = f"/api/outputs/{jid}/"
             outputs.append(dict(index=i, filename=filename, url=url + filename,
                                 download_url=url + filename + "?download=1", thumbnail_url=url + thumb.name,
-                                width=width, height=height, duration_sec=duration, size_bytes=dest.stat().st_size, seed=seed))
+                                **actual, **sample, size_bytes=dest.stat().st_size, seed=seed))
+            if sample:
+                record_h3(s.cfg.data_dir, jid, i, "output", actual)
             s.db.update(jid, outputs=outputs)
         s.db.update(jid, status="completed", progress=100, stage_text="视频生成完成", completed_at=now())
         s.hub.emit("job_completed", s.db.get(jid))

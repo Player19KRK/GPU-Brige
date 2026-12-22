@@ -10,6 +10,8 @@ import {
   WorkflowPreset,
   WsEvent,
 } from '../types/studio';
+import { assetKey } from './sheets';
+import type { SheetPlan } from './sheetLayout';
 import { mockBackend } from './mockBackend';
 
 export function loadStudioConfig(): StudioConfig {
@@ -19,6 +21,14 @@ export function loadStudioConfig(): StudioConfig {
 export function saveStudioConfig(cfg: StudioConfig): void {
   sessionStorage.setItem('brige-demo', String(cfg.demoMode));
 }
+
+export type CheckedImage = {path:string; key:string; name:string; size:number};
+export type MatchImage = CheckedImage & {width:number; height:number};
+export type MatchGroup = {
+  members:MatchImage[]; exact:boolean; recommended:string;
+  reason:'resolution'|'detail'|'identical'|'tie';
+};
+export type Inspection = {items:CheckedImage[]; groups:MatchGroup[]};
 
 export class StudioApiClient {
   private config: StudioConfig;
@@ -93,6 +103,31 @@ export class StudioApiClient {
     return this.request<AssetListResponse>(`/api/assets?${params.toString()}`);
   }
 
+  inspectImages(paths:string[],signal:AbortSignal):Promise<Inspection> {
+    if(this.config.demoMode)return Promise.resolve({items:[],groups:[]});
+    return this.request('/api/assets/thumb',{method:'POST',body:JSON.stringify({paths}),signal});
+  }
+
+  removeCopies(remove:CheckedImage[],retain:CheckedImage[]) {
+    const keys=(items:CheckedImage[])=>Object.fromEntries(items.map(m=>[m.path,m.key]));
+    return this.request<{deleted:string[];failed:{path:string;error:string}[]}>('/api/assets',{
+      method:'DELETE',body:JSON.stringify({remove:keys(remove),retain:keys(retain)}),
+    });
+  }
+
+  saveReference(members:CheckedImage[],plan:SheetPlan):Promise<AssetFile> {
+    const tiles=plan.tiles.map((tile,i)=>({...tile,...members[i]}));
+    return this.request('/api/assets',{method:'POST',
+      body:JSON.stringify({folder:'',reference:true,width:plan.width,height:plan.height,tiles})});
+  }
+
+  saveSheet(folder:string, members:AssetFile[], plan:SheetPlan):Promise<AssetFile> {
+    const tiles=plan.tiles.map((tile,i)=>({...tile,name:members[i].name,key:assetKey(members[i])}));
+    return this.request<AssetFile>('/api/assets', {
+      method:'POST', body:JSON.stringify({folder,width:plan.width,height:plan.height,tiles}),
+    });
+  }
+
   uploadAsset(
     file: File,
     folder = '',
@@ -151,11 +186,13 @@ export class StudioApiClient {
     });
   }
 
-  async enhancePrompt(prompt: string, mode: string): Promise<string> {
+  async enhancePrompt(prompt: string, mode: string, h3?: {
+    h3_duration: number; references: number; first_frame: boolean; last_frame: boolean;
+  }): Promise<string> {
     if (this.config.demoMode) return mockBackend.enhancePrompt(prompt, mode);
     const res = await this.request<{ enhanced_prompt: string }>('/api/prompt/enhance', {
       method: 'POST',
-      body: JSON.stringify({ prompt, mode }),
+      body: JSON.stringify({ prompt, mode, ...h3 }),
     });
     return res.enhanced_prompt;
   }

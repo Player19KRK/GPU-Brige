@@ -95,6 +95,44 @@ def test_crud_range_cache_and_paths(lab, png):
         assert not list(cache.glob(hashlib.sha1(rel.encode()).hexdigest() + "-*.jpg"))
 
 
+def test_duplicate_recommendation_and_guarded_removal(lab, png):
+    large = upload(lab, "copies", "original.png", png)
+    thumb = lab.api.get(large["thumbnail_url"]).content
+    small = upload(lab, "copies", "smaller.jpg", thumb)
+    paths = [small["path"], large["path"]]
+    result = lab.api.post("/api/assets/thumb", json={"paths": paths}).json()
+    assert [item["path"] for item in result["items"]] == paths
+    group, = result["groups"]
+    assert group["recommended"] == large["path"] and group["reason"] == "resolution"
+    assert not group["exact"]
+    low, high = result["items"]
+    plan = {"remove": {low["path"]: low["key"]}, "retain": {high["path"]: "changed"}}
+    assert lab.api.request("DELETE", "/api/assets", json=plan).status_code == 409
+    assert lab.api.get(small["file_url"]).content == thumb
+    plan["retain"][high["path"]] = high["key"]
+    assert lab.api.request("DELETE", "/api/assets", json=plan).json()["deleted"] == [small["path"]]
+    assert lab.api.get(large["file_url"]).content == png
+
+
+def test_sheet_sources_and_output_bounds(lab, png):
+    files = [upload(lab, "sheets", name, png) for name in ("front.png", "copy.png")]
+    scan = lab.api.post("/api/assets/thumb", json={"paths": [f["path"] for f in files]}).json()
+    assert scan["groups"][0]["exact"]
+    tiles = [dict(item, crop=dict(x=0, y=0, w=1, h=1), frame=dict(x=i*1200, y=0, w=1200, h=1350))
+             for i, item in enumerate(scan["items"])]
+    plan = dict(folder="sheets", width=2400, height=1350, tiles=tiles)
+    merged = lab.api.post("/api/assets", json=plan).json()
+    jpeg = lab.api.get(merged["file_url"]).content
+    assert Image.open(io.BytesIO(jpeg)).size == (1920, 1080)
+    assert jpeg[6:11] == b"H3S1:"
+    assert json.loads(jpeg[11:4+int.from_bytes(jpeg[4:6], "big")]) == [t["key"] for t in tiles]
+    ref = lab.api.post("/api/assets", json=plan | {"reference": True}).json()
+    assert ref["folder"] == "H3-参考拼图"
+    assert all(lab.api.get(f["file_url"]).content == png for f in files)
+    tiles[0]["key"] = "changed"
+    assert lab.api.post("/api/assets", json=plan).status_code == 409
+
+
 def test_link_escape(lab, tmp_path):
     link = lab.assets / "outside"
     if os.name == "nt":

@@ -53,9 +53,9 @@
         0
       ],
       "prompt": "",
-      "width": 864,
-      "height": 1536,
-      "length": 73,
+      "width": 1344,
+      "height": 768,
+      "length": 124,
       "ref_image_size": "match"
     }
   },
@@ -128,6 +128,21 @@
       ]
     }
   },
+  "audio_decode": {
+    "class_type": "VAEDecodeAudio",
+    "inputs": {
+      "samples": ["film", 0],
+      "vae": ["h_audio_vae", 0]
+    }
+  },
+  "audio_trim": {
+    "class_type": "TrimAudioDuration",
+    "inputs": {
+      "audio": ["audio_decode", 0],
+      "start_index": 0,
+      "duration": 5
+    }
+  },
   "video": {
     "class_type": "CreateVideo",
     "inputs": {
@@ -135,6 +150,7 @@
         "trim",
         0
       ],
+      "audio": ["audio_trim", 0],
       "fps": 24,
       "bit_depth": "auto",
       "color_space": "sRGB",
@@ -151,7 +167,9 @@
       ],
       "filename_prefix": "ComfyVideoStudio/H3",
       "format": "mp4",
-      "format.codec": "h264"
+      "format.codec": "h264",
+      "format.codec.encoding": "re-encode",
+      "format.codec.encoding.crf": 15
     }
   },
   "trim": {
@@ -162,7 +180,7 @@
         0
       ],
       "batch_index": 0,
-      "length": 72
+      "length": 120
     }
   }
 }

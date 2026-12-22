@@ -1,6 +1,10 @@
-import React, { useRef, useState } from 'react';
+import { LibraryMerge, useGroups } from './LibraryMerge';
+import { useMarquee } from './useMarquee';
+import type { StudioApiClient } from '../lib/api';
+import { assetKey, isGroup, groupPrefix } from '../lib/sheets';
+import React, { useEffect, useRef, useState } from 'react';
 import {
-  CheckSquare,
+  CheckSquare, Layers, Expand,
   ChevronRight,
   Film,
   Folder,
@@ -19,6 +23,9 @@ import { AssetFile, AssetListResponse, MediaFilter } from '../types/studio';
 import { formatBytes } from '../lib/format';
 
 interface Props {
+  api:StudioApiClient;
+  onDeletedCopies:(paths:string[])=>void;
+  onUseSelection:(assets:AssetFile[])=>void;
   supportsImageGuides: boolean;
   assetRoot: string;
   assetData: AssetListResponse;
@@ -36,7 +43,7 @@ interface Props {
   onRename: (path: string, newName: string) => Promise<void>;
   onDeletePaths: (paths: string[]) => Promise<void>;
   onUseAsset: (asset: AssetFile, slot: 'start' | 'end' | 'ref' | 'image') => void;
-  onPreviewAsset: (asset: AssetFile) => void;
+  onPreviewAsset: (asset: AssetFile, visible:AssetFile[]) => void;
 }
 
 function aspectLabel(width: number | null, height: number | null) {
@@ -54,7 +61,7 @@ const FILTER_TABS: { id: MediaFilter; label: string }[] = [
 ];
 
 export const AssetSidebar: React.FC<Props> = ({
-  supportsImageGuides,
+  api, onUseSelection, onDeletedCopies, supportsImageGuides,
   assetRoot,
   assetData,
   loading,
@@ -88,6 +95,27 @@ export const AssetSidebar: React.FC<Props> = ({
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
 
+  const marquee=useMarquee(selectedPaths,setSelectedPaths,setSelectMode);
+  const [merge,setMerge]=useState<AssetFile[] | null | 'check'>();
+  const [expanded,setExpanded]=useState('');
+  const {index,candidates,problem,remember}=useGroups(assetData.files,api);
+  const byId=new Map(assetData.files.map(f=>[assetKey(f),f]));
+  const byPath=new Map(assetData.files.map(f=>[f.path,f]));
+  const members=(path:string)=>(index.get(path)??[]).flatMap(id=>byId.get(id)??[]);
+  const hidden=new Set([...index.values()].flat());
+  const visible=assetData.files.filter(f=>!hidden.has(assetKey(f))).flatMap(f=>
+    expanded===f.path ? [f,...members(f.path)] : [f]);
+  const selectedImages=selectedPaths.flatMap(path=>{
+    const f=byPath.get(path);
+    return f?.media_type==='image'?[f]:[];
+  });
+  const originals=selectedImages.filter(f=>!isGroup(f) && !hidden.has(assetKey(f)));
+  useEffect(()=>{
+    setExpanded('');
+    setSelectMode(false);
+    setSelectedPaths([]);
+    setMerge(undefined);
+  },[assetData.current_path,mediaFilter,searchQuery]);
   const toggleSelected = (path: string) => {
     setSelectedPaths((prev) =>
       prev.includes(path) ? prev.filter((p) => p !== path) : [...prev, path]
@@ -113,7 +141,10 @@ export const AssetSidebar: React.FC<Props> = ({
   const submitRename = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!renamingPath || !renameValue.trim()) return;
-    await onRename(renamingPath, renameValue.trim());
+    let next=renameValue.trim();
+    const asset=byPath.get(renamingPath);
+    if(asset && isGroup(asset) && !next.startsWith(groupPrefix))next=groupPrefix+next;
+    await onRename(renamingPath, next);
     setRenamingPath(null);
     setRenameValue('');
   };
@@ -178,6 +209,11 @@ export const AssetSidebar: React.FC<Props> = ({
               上传
             </button>
             <button
+              title="智能合并当前文件夹" aria-label="智能合并当前文件夹" className="p-1.5 rounded-lg text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+              onClick={()=>setMerge(null)}>
+              <Layers size={16} />
+            </button>
+            <button
               onClick={() => setCreatingFolder((v) => !v)}
               className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-900 transition-colors"
               title="新建文件夹"
@@ -194,7 +230,7 @@ export const AssetSidebar: React.FC<Props> = ({
                   ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-950'
                   : 'text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-900'
               }`}
-              title="多选批量删除"
+              title="多选 · 也可从空白处拖动框选" aria-label="多选" aria-pressed={selectMode}
             >
               <CheckSquare className="w-4 h-4" />
             </button>
@@ -285,20 +321,19 @@ export const AssetSidebar: React.FC<Props> = ({
           </form>
         )}
 
-        {/* 多选删除工具栏 */}
         {selectMode && (
-          <div className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-xs">
-            <span className="text-rose-700 dark:text-rose-300">已选 {selectedPaths.length} 项</span>
-            <button
-              disabled={selectedPaths.length === 0}
-              onClick={handleBatchDelete}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-600 text-white disabled:opacity-40 hover:bg-rose-700 transition-colors"
-            >
-              <Trash2 className="w-3 h-3" />
-              批量删除
-            </button>
+          <div className="asset-actions">
+            <span>已选 {selectedPaths.length}</span>
+            <button onClick={()=>setSelectedPaths(visible.map(f=>f.path))}>全选</button>
+            <button disabled={originals.length<2} onClick={()=>setMerge(originals)}
+              title="只处理尚未合并的单图">智能合并</button>
+            {supportsImageGuides && <button disabled={!selectedImages.length}
+              onClick={()=>{onUseSelection(selectedImages);marquee.clear()}}>设为参考</button>}
+            <button aria-label="批量删除" disabled={!selectedPaths.length} className="text-rose-500" onClick={handleBatchDelete}><Trash2 size={14}/></button>
+            <button aria-label="结束多选" onClick={marquee.clear}><X size={15}/></button>
           </div>
         )}
+        {problem && <p role="alert" className="text-xs text-amber-600">{problem}</p>}
       </div>
 
       {/* 面包屑路径导航 */}
@@ -321,7 +356,7 @@ export const AssetSidebar: React.FC<Props> = ({
       </div>
 
       {/* 文件夹与文件网格 */}
-      <div className="flex-1 overflow-y-auto p-3 space-y-3">
+      <div {...marquee.events} className="asset-scroll flex-1 overflow-y-auto p-3 space-y-3 select-none">
         {/* 文件夹列表 */}
         {assetData.folders.length > 0 && (
           <div className="space-y-1">
@@ -329,10 +364,10 @@ export const AssetSidebar: React.FC<Props> = ({
               const checked = selectedPaths.includes(folder.path);
               return (
                 <div
-                  key={folder.path}
+                  key={folder.path} data-folder=""
                   className={`group flex items-center justify-between px-2.5 py-2 rounded-xl border transition-all cursor-pointer ${
                     checked
-                      ? 'border-rose-400 bg-rose-50/50 dark:bg-rose-950/20'
+                      ? 'border-sky-400 bg-sky-50/50 dark:bg-sky-950/20'
                       : 'border-transparent hover:border-zinc-200 dark:hover:border-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-900/70'
                   }`}
                   onClick={() =>
@@ -401,16 +436,27 @@ export const AssetSidebar: React.FC<Props> = ({
         {/* 文件卡片网格 */}
         {assetData.files.length > 0 ? (
           <div className="grid grid-cols-2 gap-2.5">
-            {assetData.files.map((asset) => {
+            {visible.map((asset) => {
+              const bundle=index.has(asset.path);
+              const children=bundle?members(asset.path):[];
+              const open=expanded===asset.path;
+              const activate=()=>{
+                if(selectMode)toggleSelected(asset.path);
+                else if(children.length)setExpanded(open?'':asset.path);
+                else onPreviewAsset(asset,visible);
+              };
               const checked = selectedPaths.includes(asset.path);
               const thumbUrl = resolveMediaUrl(asset.thumbnail_url);
               const rawUrl = resolveMediaUrl(asset.file_url);
               return (
                 <div
-                  key={asset.path}
+                  key={asset.path} data-asset={asset.path} data-group={bundle || undefined}
+                  aria-expanded={bundle?open:undefined}
+                  title={bundle ? (open?'点击收起原图':'点击展开原图，悬停可放大拼图') : asset.name}
                   tabIndex={0}
                   onContextMenu={(e) => { e.preventDefault(); showDetails(asset); }}
                   onKeyDown={(e) => {
+                    if(e.target===e.currentTarget && (e.key==='Enter'||e.key===' ')){e.preventDefault();activate();return}
                     if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
                       e.preventDefault();
                       showDetails(asset);
@@ -428,12 +474,13 @@ export const AssetSidebar: React.FC<Props> = ({
                       })
                     );
                   }}
-                  onClick={() =>
-                    selectMode ? toggleSelected(asset.path) : onPreviewAsset(asset)
-                  }
+                  onClick={e=>{
+                    if(e.ctrlKey||e.metaKey||e.shiftKey){setSelectMode(true);toggleSelected(asset.path)}
+                    else activate();
+                  }}
                   className={`group relative rounded-xl overflow-hidden border transition-all cursor-pointer bg-zinc-50 dark:bg-zinc-900 ${
                     checked
-                      ? 'border-rose-500 ring-2 ring-rose-500/20'
+                      ? 'border-sky-500 ring-2 ring-sky-500/25'
                       : 'border-zinc-200/80 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-600'
                   }`}
                 >
@@ -441,10 +488,10 @@ export const AssetSidebar: React.FC<Props> = ({
                   <div className="aspect-[4/3] bg-zinc-100 dark:bg-zinc-900 relative overflow-hidden">
                     {asset.media_type === 'image' && (
                       <img
-                        src={thumbUrl}
+                        draggable={false} src={thumbUrl}
                         alt={asset.name}
                         loading="lazy"
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                        className={`w-full h-full ${bundle ? 'object-contain' : 'object-cover'} group-hover:scale-105 transition-transform duration-300`}
                       />
                     )}
                     {asset.media_type === 'video' && (
@@ -470,12 +517,14 @@ export const AssetSidebar: React.FC<Props> = ({
                       </div>
                     )}
 
+                    {bundle && <span className="asset-bundle"><Layers size={11}/> {open?'收起':children.length+' 张'}</span>}
+                    {checked && <span className="asset-order">{selectedPaths.indexOf(asset.path)+1}</span>}
                     {/* 类型小徽章 */}
-                    <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md bg-black/55 backdrop-blur-sm text-white text-[10px] flex items-center gap-1">
+                    {!bundle && <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md bg-black/55 backdrop-blur-sm text-white text-[10px] flex items-center gap-1">
                       {asset.media_type === 'image' && <ImageIcon className="w-2.5 h-2.5" />}
                       {asset.media_type === 'video' && <Film className="w-2.5 h-2.5" />}
                       {asset.media_type === 'audio' && <Music className="w-2.5 h-2.5" />}
-                    </span>
+                    </span>}
 
                     {/* 悬停快捷按钮 */}
                     {!selectMode && (
@@ -483,6 +532,7 @@ export const AssetSidebar: React.FC<Props> = ({
                         className="absolute inset-x-1.5 bottom-1.5 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-between gap-1"
                         onClick={(e) => e.stopPropagation()}
                       >
+                        {bundle && <button className="p-1 bg-black/70 rounded-lg text-white" title="放大拼图" aria-label="放大拼图" onClick={()=>onPreviewAsset(asset,visible)}><Expand size={13}/></button>}
                         <button
                           onClick={() =>
                             onUseAsset(asset, asset.media_type === 'video' ? 'ref' : supportsImageGuides ? 'image' : 'start')
@@ -495,7 +545,7 @@ export const AssetSidebar: React.FC<Props> = ({
                         </button>
                         <button
                           onClick={() => {
-                            if (window.confirm(`从大电脑永久删除「${asset.name}」？`)) {
+                            if (window.confirm(bundle ? '删除这张拼图？保留并重新显示原图。' : `从大电脑永久删除「${asset.name}」？`)) {
                               onDeletePaths([asset.path]);
                             }
                           }}
@@ -526,7 +576,7 @@ export const AssetSidebar: React.FC<Props> = ({
                           className="text-[11px] font-medium truncate text-zinc-800 dark:text-zinc-200"
                           title={asset.name}
                         >
-                          {asset.name}
+                          {bundle ? asset.name.slice(groupPrefix.length).replace(/-[a-z0-9]+\.jpg$/i,'') : asset.name}
                         </p>
                         <button
                           onClick={(e) => {
@@ -563,6 +613,15 @@ export const AssetSidebar: React.FC<Props> = ({
         )}
       </div>
 
+      {marquee.rect && <div className="fixed pointer-events-none z-50 border border-sky-500 bg-sky-400/20"
+        style={{left:marquee.rect.x,top:marquee.rect.y,width:marquee.rect.width,height:marquee.rect.height}}/>}
+      {marquee.menu && <div className="asset-popup" role="menu" style={{left:marquee.menu.x,top:marquee.menu.y}}>
+        <button role="menuitem" onClick={()=>setMerge(null)}><Layers size={15}/>智能合并 · 当前文件夹</button>
+        <button role="menuitem" onClick={()=>setMerge('check')}>检查重复图片</button>
+        {originals.length>=2 && <button role="menuitem" onClick={()=>setMerge(originals)}>合并选中 {originals.length} 张</button>}
+      </div>}
+      {merge!==undefined && <LibraryMerge initial={merge==='check'?null:merge} standalone={merge==='check'} onDeletedCopies={onDeletedCopies} api={api} folder={assetData.current_path}
+        candidates={candidates} remember={remember} onClose={()=>setMerge(undefined)} onSaved={()=>{marquee.clear();setExpanded('');onRefresh()}}/>}
       <dialog ref={detailDialog} aria-label="素材详情"
         onClick={(e) => { if (e.target === e.currentTarget) detailDialog.current?.close(); }}
         className="m-auto w-[28rem] max-w-[92vw] rounded-xl p-0 text-zinc-900 dark:bg-zinc-900 dark:text-white shadow-xl backdrop:bg-black/35">

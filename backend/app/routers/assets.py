@@ -6,6 +6,8 @@ from fastapi.responses import FileResponse
 
 from ..schemas import AssetFile, AssetFolder, AssetList, DeleteAssets, Folder, MediaFilter, Rename
 from ..services.asset_service import name_ok
+from ..services.duplicates import Inspect, RemoveCopies, inspect_images, check_removal
+from ..services.sheet import Sheet, save_sheet
 from ..services.media_utils import TYPES
 
 router = APIRouter(prefix="/api/assets")
@@ -14,6 +16,19 @@ router = APIRouter(prefix="/api/assets")
 @router.get("", response_model=AssetList)
 def listing(request: Request, path: str = "", type: MediaFilter = "all", q: str = ""):
     return request.app.state.assets.list(path, type, q)
+
+
+@router.post("/thumb")
+def inspect(photos: Inspect, request: Request):
+    return inspect_images(request.app.state.assets, photos)
+
+
+@router.post("", response_model=AssetFile)
+async def compose(plan: Sheet, request: Request):
+    state = request.app.state
+    result = await asyncio.to_thread(save_sheet, state.assets, plan)
+    state.watcher.changed(result["folder"])
+    return result
 
 
 @router.post("/upload", response_model=AssetFile)
@@ -57,14 +72,16 @@ async def rename(req: Rename, request: Request):
 
 
 @router.delete("")
-async def delete(req: DeleteAssets, request: Request):
+async def delete(req: DeleteAssets | RemoveCopies, request: Request):
     s = request.app.state
-    paths = [s.assets.path(rel) for rel in req.paths]
+    guarded = isinstance(req, RemoveCopies)
+    paths = (await asyncio.to_thread(check_removal, s.assets, req)
+             if guarded else [s.assets.path(rel) for rel in req.paths])
     deleted, failed = [], []
     for path in paths:
         try:
             await asyncio.to_thread(s.assets.clear_cache, path)
-            if path.is_dir():
+            if not guarded and path.is_dir():
                 await asyncio.to_thread(shutil.rmtree, path)
             else:
                 path.unlink()

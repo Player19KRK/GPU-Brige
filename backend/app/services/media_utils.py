@@ -17,15 +17,36 @@ def run(args):
     return result.stdout
 
 
-def probe(cfg, path):
+def probe(cfg, path, *, require_audio=False):
     if TYPES.get(path.suffix.lower()) == "image":
         with Image.open(path) as img:
             return img.width, img.height, None
     meta = json.loads(run([cfg.ffprobe_bin, "-v", "error", "-show_entries",
                            "stream=codec_type,width,height:format=duration", "-of", "json", str(path)]))
+    if require_audio and not any(s["codec_type"] == "audio" for s in meta["streams"]):
+        raise ValueError("生成的视频缺少音轨，请检查 ComfyUI 音频解码和合成节点")
     video = next((s for s in meta["streams"] if s["codec_type"] == "video"), {})
     duration = meta["format"].get("duration")
     return video.get("width"), video.get("height"), float(duration) if duration else None
+
+
+def h3_output(cfg, path, job):
+    data = json.loads(run([cfg.ffprobe_bin, "-v", "error", "-show_entries",
+                           "stream=codec_type,width,height,duration,nb_frames,avg_frame_rate,start_time",
+                           "-of", "json", str(path)]))
+    streams = {s["codec_type"]: s for s in data["streams"]}
+    if "audio" not in streams or "video" not in streams:
+        raise ValueError("H3 成片缺少视频或音轨")
+    v, a = streams["video"], streams["audio"]
+    fps, duration = job["fps"], job["duration_sec"]
+    if (v["width"], v["height"]) != (job["width"], job["height"]) or int(v["nb_frames"]) != duration * fps:
+        raise ValueError("H3 成片尺寸或帧数与任务不符")
+    if (v["avg_frame_rate"] != f"{fps}/1" or abs(float(v["start_time"]) - float(a["start_time"])) > 1 / fps
+            or max(abs(float(s["duration"]) - duration) for s in (v, a)) > 1 / fps
+            or abs(float(v["duration"]) - float(a["duration"])) > 1 / fps):
+        raise ValueError("H3 成片帧率或音画时长异常")
+    return dict(width=v["width"], height=v["height"], frames=int(v["nb_frames"]),
+                duration_sec=float(v["duration"]), audio_duration_sec=float(a["duration"]))
 
 
 def thumbnail(cfg, path, dest):

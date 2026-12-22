@@ -14,12 +14,16 @@ router = APIRouter(prefix="/api")
 
 @router.post("/jobs", response_model=VideoJob)
 async def create(req: CreateJob, request: Request):
+    return await submit(req, request, retry=False)
+
+
+async def submit(req, request, *, retry):
     state = request.app.state
     if any(flow.get("supports_image_guides") for flow in state.mapper.flows.values()):
         report = await asyncio.to_thread(readiness, request)
         if not report["ready"]:
             raise HTTPException(409, "工作流不完整，请打开连接向导检查缺少的模型与节点")
-    return state.jobs.create(req)
+    return state.jobs.create(req, retry=retry)
 
 
 @router.post("/jobs/{jid}/retry", response_model=VideoJob)
@@ -28,7 +32,7 @@ async def retry(jid: str, request: Request):
     if original["status"] != "failed":
         raise HTTPException(409, "只有失败的任务可以重试")
     # Reuse the stored request, including the exact seed, without copying runtime state.
-    return await create(CreateJob.model_validate(original), request)
+    return await submit(CreateJob.model_validate(original), request, retry=True)
 
 
 @router.get("/jobs")
@@ -37,7 +41,7 @@ async def listing(request: Request, limit: int = Query(50, ge=1), offset: int = 
     return request.app.state.db.list(limit, offset, status)
 
 
-@router.get("/jobs/{jid}", response_model=VideoJob)
+@router.get("/jobs/{jid}", response_model=VideoJob, response_model_exclude_unset=True)
 async def get(jid: str, request: Request):
     return request.app.state.db.get(jid)
 

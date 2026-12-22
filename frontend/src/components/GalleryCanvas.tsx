@@ -204,13 +204,20 @@ export const GalleryCanvas: React.FC<Props> = ({
                         {MODE_LABELS[job.mode]}
                       </span>
                       <span className="text-[11px] font-mono text-zinc-400">
-                        {job.width}×{job.height} · {job.duration_sec}s · {job.aspect_ratio}
+                        {job.generation_profile && job.workflow_id.startsWith('h3_') ? { fast: '快速', balanced: '均衡', quality: '质量' }[job.generation_profile] + ' · ' : job.sol_attention && 'SOL · '}{job.direct_1080 && '直采 · '}{job.quality} · {job.width}×{job.height} · {job.duration_sec}s · {job.aspect_ratio}
                       </span>
                       <Elapsed job={job} />
                       <span className="text-[11px] text-zinc-400">
                         · {formatRelativeTime(job.created_at)}
                       </span>
                     </div>
+                    {job.outputs[0]?.sample_frames && (
+                      <p className="text-[11px] text-zinc-500">
+                        采样 {job.outputs[0].sample_width}×{job.outputs[0].sample_height} · {job.outputs[0].sample_frames} 帧 · {job.outputs[0].sample_duration_sec?.toFixed(3)} 秒
+                        {' → '}成片 {job.outputs[0].width}×{job.outputs[0].height} · {job.outputs[0].frames} 帧 · {job.outputs[0].duration_sec} 秒
+                        {' · '}音轨 {job.outputs[0].audio_duration_sec} 秒
+                      </p>
+                    )}
                     <p className="text-sm text-zinc-800 dark:text-zinc-100 leading-relaxed">
                       {job.prompt}
                     </p>
@@ -308,7 +315,7 @@ export const GalleryCanvas: React.FC<Props> = ({
                               </div>
                             </div>
                             <span className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded bg-black/65 text-white text-[10px] font-mono">
-                              {out.duration_sec}s · #{out.index + 1}
+                              {out.duration_sec}s · {out.frames && out.frames + ' 帧 · '}#{out.index + 1}
                             </span>
                           </div>
 

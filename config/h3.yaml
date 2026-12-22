@@ -1,43 +1,25 @@
+# Active picture. Pad to 32 for sampling and remove the symmetric border before encoding.
 resolution_matrix:
   480p:
-    '16:9':
-    - 832
-    - 480
-    '9:16':
-    - 480
-    - 832
-    '1:1':
-    - 640
-    - 640
-    '4:3':
-    - 640
-    - 480
+    '16:9': [832, 468]
+    '9:16': [468, 832]
+    '1:1': [480, 480]
+    '4:3': [640, 480]
   720p:
-    '16:9':
-    - 1280
-    - 720
-    '9:16':
-    - 720
-    - 1280
-    '1:1':
-    - 960
-    - 960
-    '4:3':
-    - 960
-    - 720
+    '16:9': [1344, 756]
+    '9:16': [756, 1344]
+    '1:1': [768, 768]
+    '4:3': [1024, 768]
   1080p:
-    '16:9':
-    - 1920
-    - 1088
-    '9:16':
-    - 1088
-    - 1920
-    '1:1':
-    - 1280
-    - 1280
-    '4:3':
-    - 1440
-    - 1088
+    '16:9': [1920, 1080]
+    '9:16': [1080, 1920]
+    '1:1': [1280, 1280]
+    '4:3': [1440, 1080]
+duration_limits: {480p: 15, 720p: 15, 1080p: 5}
+generation_profiles:
+  fast: {label: 快速, description: 分镜预览 · Pika 6 步 · SOL, sol: true}
+  balanced: {label: 均衡, description: 日常生成 · Pika 6 步 · 全注意力, sol: false}
+  quality: {label: 质量, description: 精细镜头 · H3 20 步 · SOL, sol: true, base_steps: 20}
 workflows:
 - id: h3_t2v
   name: MiniMax H3 文生视频
@@ -45,7 +27,7 @@ workflows:
   description: 24 fps · H.264 MP4
   fps: 24
   is_default: true
-  frame_formula: 4k_plus_1
+  frame_formula: 17n_plus_5
   template_file: workflows/h3_t2v.json
   nodes: &id001
     prompt:
@@ -72,7 +54,7 @@ workflows:
   description: 外观参考图和可选的首尾帧 · 24 fps
   fps: 24
   is_default: true
-  frame_formula: 4k_plus_1
+  frame_formula: 17n_plus_5
   template_file: workflows/h3_t2v.json
   nodes: *id001
   supports_image_guides: true

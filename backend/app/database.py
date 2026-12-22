@@ -36,11 +36,16 @@ class Database:
             CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
         """)
 
-        if "reference_image_path" not in {r[1] for r in self.conn.execute("PRAGMA table_info(jobs)")}:
-            self.conn.execute("ALTER TABLE jobs ADD COLUMN reference_image_path TEXT")
+        columns = {r[1] for r in self.conn.execute("PRAGMA table_info(jobs)")}
+        for key, spec in (("reference_image_path", "TEXT"), ("ref_image_size", "TEXT DEFAULT 'match'"),
+                          ("extra_reference_paths", "TEXT DEFAULT '[]'"), ("direct_1080", "INTEGER DEFAULT 0"),
+                          ("sol_attention", "INTEGER DEFAULT 0"), ("generation_profile", "TEXT")):
+            if key not in columns:
+                self.conn.execute(f"ALTER TABLE jobs ADD COLUMN {key} {spec}")
 
     def insert(self, job):
         values = dict(job)
+        values["extra_reference_paths"] = json.dumps(job.get("extra_reference_paths", []))
         values["outputs_json"] = json.dumps(values.pop("outputs"))
         columns = ", ".join(values)
         marks = ", ".join("?" for _ in values)
@@ -55,6 +60,11 @@ class Database:
     @staticmethod
     def decode(row):
         job = dict(row)
+        job["extra_reference_paths"] = json.loads(job["extra_reference_paths"])
+        job["direct_1080"] = bool(job["direct_1080"])
+        job["sol_attention"] = bool(job["sol_attention"])
+        if job["generation_profile"] is None:
+            job.pop("generation_profile")
         job["outputs"] = json.loads(job.pop("outputs_json"))
         return job
 

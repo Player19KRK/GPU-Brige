@@ -6,6 +6,7 @@ import {
   BatchCount,
   DurationSec,
   GenerationMode,
+  GenerationProfile,
   MediaFilter,
   QualityTier,
   SlotMedia,
@@ -20,6 +21,9 @@ import { loadStudioConfig, saveStudioConfig, StudioApiClient } from './lib/api';
 import { TopBar } from './components/TopBar';
 import { AssetSidebar } from './components/AssetSidebar';
 import { GalleryCanvas } from './components/GalleryCanvas';
+import { DuplicateReview } from './components/DuplicateReview';
+import { useReferencePlan } from './lib/useReferencePlan';
+import { MAX_REFERENCES } from './components/ReferenceStack';
 import { PromptConsole } from './components/PromptConsole';
 import { SettingsModal } from './components/SettingsModal';
 import { PreviewModal, PreviewTarget } from './components/PreviewModal';
@@ -60,14 +64,18 @@ export default function App() {
   // 控制台生成参数状态
   const [prompt, setPrompt] = useState('');
   const [negativePrompt, setNegativePrompt] = useState('');
-  const [duration, setDuration] = useState<DurationSec>(3);
+  const [duration, setDuration] = useState<DurationSec>(5);
+  const [refSize, setRefSize] = useState<'match' | 'max'>('match');
+  const [profile, setProfile] = useState<GenerationProfile>('balanced');
+  const [references, setReferences] = useState<SlotMedia[]>([]);
+  const referenceSlot = references[0];
+  const plan = useReferencePlan(references, api, config.demoMode);
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>('16:9');
   const [quality, setQuality] = useState<QualityTier>('480p');
   const [count, setCount] = useState<BatchCount>(1);
   const [motionStrength, setMotionStrength] = useState(5);
   const [seedText, setSeedText] = useState('');
   const [preferredWorkflow, setWorkflowId] = useState('');
-  const [referenceSlot, setReferenceSlot] = useState<SlotMedia | null>(null);
   const [startSlot, setStartSlot] = useState<SlotMedia | null>(null);
   const [endSlot, setEndSlot] = useState<SlotMedia | null>(null);
   const [refVideoSlot, setRefVideoSlot] = useState<SlotMedia | null>(null);
@@ -216,8 +224,19 @@ export default function App() {
     async (file: File, slot: 'start' | 'end' | 'ref' | 'image') => {
       const localUrl = URL.createObjectURL(file);
       const isVideo = file.type.startsWith('video/');
-      const setSlot =
-        slot === 'image' ? setReferenceSlot : slot === 'start' ? setStartSlot : slot === 'end' ? setEndSlot : setRefVideoSlot;
+      // 用本地预览地址追踪上传，完成顺序和中途移除都不改变图号。
+      const updateImage: React.Dispatch<React.SetStateAction<SlotMedia | null>> = update => {
+        setReferences(previous => {
+          if (typeof update !== 'function') return update ? [...previous, update] : previous;
+          return previous.flatMap(item => {
+            if (item.previewUrl !== localUrl) return [item];
+            const next = update(item);
+            return next ? [next] : [];
+          });
+        });
+      };
+      const setSlot = slot === 'image' ? updateImage :
+        slot === 'start' ? setStartSlot : slot === 'end' ? setEndSlot : setRefVideoSlot;
 
       setSlot({
         path: '',
@@ -234,6 +253,7 @@ export default function App() {
           setSlot(prev => prev?.previewUrl === localUrl ? { ...prev, progress: pct } : prev);
         });
         setSlot(prev => prev?.previewUrl === localUrl ? {
+          localFile: slot === 'image' ? file : undefined,
           path: uploaded.path,
           name: uploaded.name,
           previewUrl: api.resolveMediaUrl(uploaded.thumbnail_url || uploaded.file_url),
@@ -241,7 +261,7 @@ export default function App() {
           uploading: false,
           progress: 100,
         } : prev);
-        pushToast(`「${uploaded.name}」已自动同步到大电脑`, 'success');
+        if (slot !== 'image') pushToast(`「${uploaded.name}」已自动同步到大电脑`, 'success');
       } catch (err) {
         setSlot(prev => prev?.previewUrl === localUrl ? null : prev);
         pushToast(err instanceof Error ? err.message : '素材上传失败', 'error');
@@ -260,31 +280,56 @@ export default function App() {
   const workflowId = workflows.some(w => w.mode === mode && w.id === preferredWorkflow) ? preferredWorkflow : '';
   const guidedMode = mode === 'i2v' && !!guidedPreset && (!workflowId || workflowId === guidedPreset.id);
 
-  // 全局 Ctrl+V 贴图直传并填入当前空槽位
+  const preset = workflows.find(w => w.mode === mode && (workflowId ? w.id === workflowId : w.is_default));
+  const limits = preset?.duration_limits;
+  const minDuration: DurationSec = limits ? 4 : 3;
+  const maxDuration = limits?.[quality] ?? 8;
+  useEffect(() => {
+    if (!preset) return;
+    if (duration > maxDuration) {
+      setDuration(maxDuration);
+      pushToast(quality + ' 当前最长 ' + maxDuration + ' 秒，已调整时长', 'info');
+    }
+    if (duration < minDuration) setDuration(minDuration);
+  }, [duration, maxDuration, minDuration, preset, pushToast, quality]);
+  const addReferences = useCallback((items: (File | SlotMedia)[]) => {
+    if (!items.length) return pushToast('素材无效，请重新拖入', 'error');
+    const images = items.filter(item => item instanceof File
+      ? /\.(png|jpe?g|webp|bmp|gif)$/i.test(item.name) && (!item.type || item.type.startsWith('image/'))
+      : item.mediaType === 'image');
+    const seen=new Set(references.map(r=>r.path));
+    const fresh=images.filter(item=>{
+      if(item instanceof File)return true;
+      if(seen.has(item.path))return false;
+      seen.add(item.path);
+      return true;
+    });
+    if(fresh.length!==images.length)pushToast('同一文件已在参考图中，已跳过重复添加','info');
+    const room = MAX_REFERENCES - references.length;
+    if (images.length !== items.length) pushToast('仅支持 PNG、JPG、WebP、BMP 和 GIF 图片', 'error');
+    if (fresh.length > room) pushToast(`最多 ${MAX_REFERENCES} 张参考图，已跳过 ${fresh.length - room} 张`);
+    for (const item of fresh.slice(0, room)) {
+      if (item instanceof File) void handleDropFileToSlot(item, 'image');
+      else setReferences(prev => [...prev, item]);
+    }
+  }, [references, handleDropFileToSlot, pushToast]);
+
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
-      const items = e.clipboardData?.items;
-      if (!items) return;
-      for (const item of Array.from(items)) {
-        if (item.type.startsWith('image/')) {
-          const file = item.getAsFile();
-          if (!file) continue;
-          e.preventDefault();
-          const namedFile = new File(
-            [file],
-            `paste_${Date.now().toString().slice(-6)}.png`,
-            { type: file.type || 'image/png' }
-          );
-          setRefVideoSlot(null);
-          const targetSlot = mode === 'flf2v' && startSlot && !endSlot ? 'end' : guidedPreset && (mode === 't2v' || guidedMode) ? 'image' : 'start';
-          handleDropFileToSlot(namedFile, targetSlot);
-          return;
-        }
+      if (document.querySelector('dialog[open]')) return;
+      const files = Array.from(e.clipboardData?.files ?? []).filter(f => f.type.startsWith('image/'));
+      if (!files.length) return;
+      e.preventDefault();
+      setRefVideoSlot(null);
+      if (guidedPreset && (mode === 't2v' || guidedMode)) {
+        addReferences(files);
+      } else {
+        void handleDropFileToSlot(files[0], mode === 'flf2v' && startSlot && !endSlot ? 'end' : 'start');
       }
     };
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
-  }, [mode, startSlot, endSlot, guidedPreset, guidedMode, handleDropFileToSlot]);
+  }, [mode, startSlot, endSlot, guidedPreset, guidedMode, addReferences, handleDropFileToSlot]);
 
   const handleUploadSidebarFiles = async (files: FileList | File[], targetFolder: string) => {
     const list = Array.from(files);
@@ -320,26 +365,29 @@ export default function App() {
         pushToast('当前工作流仅支持图片，请在成片上选择截取尾帧', 'info');
         return;
       }
-      setReferenceSlot(null);
+      setReferences([]);
       setStartSlot(null);
       setEndSlot(null);
       setRefVideoSlot(media);
     } else {
       setRefVideoSlot(null);
       if (slot === 'end') setEndSlot(media);
-      else if (slot === 'image') setReferenceSlot(media);
+      else if (slot === 'image') return addReferences([media]);
       else setStartSlot(media);
     }
     pushToast(`已填入「${asset.name}」`, 'info');
   };
 
-  const handleEnhancePrompt = async () => {
+  const handleEnhancePrompt = async (structure = false) => {
     if (!prompt.trim()) return;
     setEnhancing(true);
     try {
-      const enhanced = await api.enhancePrompt(prompt, mode);
+      const enhanced = await api.enhancePrompt(prompt, mode, structure ? {
+        h3_duration: duration, references: plan.outputCount,
+        first_frame: !!startSlot, last_frame: !!endSlot,
+      } : undefined);
       setPrompt(enhanced);
-      pushToast('提示词已润色', 'success');
+      pushToast(structure ? '已保留原文，请核对主体、环境声、配乐和分镜' : '提示词已润色', 'success');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '提示词润色失败', 'error');
     } finally {
@@ -347,19 +395,31 @@ export default function App() {
     }
   };
 
+  const forgetDeleted=(paths:string[],remaining?:SlotMedia[])=>{
+    if(!paths.length)return;
+    setReferences(prev=>remaining ?? prev.filter(r=>!paths.includes(r.path)));
+    setStartSlot(prev=>prev && paths.includes(prev.path)?null:prev);
+    setEndSlot(prev=>prev && paths.includes(prev.path)?null:prev);
+    fetchAssets();
+  };
+
   const handleSubmitJob = async () => {
     setSubmitting(true);
     try {
+      const paths = guidedMode ? await plan.paths() : [];
       await api.createJob({
         mode,
         prompt: prompt.trim(),
-        negative_prompt: negativePrompt.trim(),
+        negative_prompt: limits ? "" : negativePrompt.trim(),
         duration_sec: duration,
         aspect_ratio: aspectRatio,
         quality,
         count,
         start_frame_path: mode === 'i2v' || mode === 'flf2v' ? startSlot?.path ?? null : null,
-        reference_image_path: guidedMode ? referenceSlot?.path ?? null : null,
+        reference_image_path: paths[0] ?? null,
+        extra_reference_paths: paths.slice(1),
+        ref_image_size: guidedMode && referenceSlot ? refSize : 'match',
+        generation_profile: preset?.generation_profiles ? profile : undefined,
         end_frame_path: guidedMode || mode === 'flf2v' ? endSlot?.path ?? null : null,
         reference_video_path: mode === 'v2v' ? refVideoSlot?.path ?? null : null,
         workflow_id: workflowId || null,
@@ -396,13 +456,20 @@ export default function App() {
     setCount(job.count);
     setMotionStrength(job.motion_strength);
     setWorkflowId(job.workflow_id);
+    // 历史任务保存的已经是最终参考图，回填时避免二次拼合。
+    plan.setMode('separate');
     function restore(path: string | null | undefined, type: 'image' | 'video' = 'image'): SlotMedia | null {
       if (!path) return null;
       return { path, name: path.split('/').pop() || path, mediaType: type,
         previewUrl: config.demoMode ? assetData.files.find(f => f.path === path)?.thumbnail_url || ''
           : api.resolveMediaUrl('/api/assets/' + (type === 'video' ? 'raw' : 'thumb') + '?path=' + encodeURIComponent(path)) };
     }
-    setReferenceSlot(restore(job.reference_image_path));
+    setReferences([job.reference_image_path, ...(job.extra_reference_paths ?? [])].flatMap(path => {
+      const media = restore(path);
+      return media ? [media] : [];
+    }));
+    setProfile(job.generation_profile ?? (job.sol_attention ? 'fast' : 'balanced'));
+    setRefSize(job.ref_image_size ?? 'match');
     setStartSlot(restore(job.start_frame_path));
     setEndSlot(restore(job.end_frame_path));
     setRefVideoSlot(restore(job.reference_video_path, 'video'));
@@ -414,7 +481,7 @@ export default function App() {
       const frameAsset = await api.extractLastFrame(jobId, outputIndex, currentFolder);
       setRefVideoSlot(null);
       setWorkflowId('');
-      setReferenceSlot(null);
+      setReferences([]);
       setEndSlot(null);
       setStartSlot({
         path: frameAsset.path,
@@ -437,6 +504,15 @@ export default function App() {
 
   return (
     <div className="h-screen flex flex-col bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100">
+      {guidedMode && plan.review && <DuplicateReview api={api} groups={plan.review} onResolve={(excluded,deleted)=>{
+        if(deleted.length){
+          const left=references.filter(r=>!deleted.includes(r.path));
+          plan.accept(left);
+          forgetDeleted(deleted,left);
+        }
+        else if(excluded.length)setReferences(prev=>prev.filter(r=>!excluded.includes(r.path)));
+        else plan.accept();
+      }}/>}
       <TopBar
         systemStatus={systemStatus}
         serverOnline={serverOnline}
@@ -450,7 +526,14 @@ export default function App() {
 
       <div className="relative flex-1 flex min-h-0 overflow-hidden">
         {sidebarOpen && (
-          <AssetSidebar
+          <AssetSidebar onDeletedCopies={forgetDeleted}
+            api={api}
+            onUseSelection={files=>{
+              setRefVideoSlot(null);
+              setWorkflowId('');
+              addReferences(files.map(f=>({path:f.path,name:f.name,mediaType:f.media_type,
+                previewUrl:api.resolveMediaUrl(f.thumbnail_url || f.file_url)})));
+            }}
             supportsImageGuides={!!guidedPreset}
             assetRoot={systemStatus?.asset_root ?? ''}
             assetData={assetData}
@@ -492,7 +575,7 @@ export default function App() {
               }
             }}
             onUseAsset={handleUseAsset}
-            onPreviewAsset={(asset) => setPreviewTarget({ kind: 'asset', asset })}
+            onPreviewAsset={(asset,visible) => setPreviewTarget({kind:'asset',asset,images:visible.filter(f=>f.media_type==='image')})}
           />
         )}
 
@@ -528,7 +611,17 @@ export default function App() {
             seedText={seedText}
             workflowId={workflowId}
             workflows={workflows}
-            referenceSlot={referenceSlot}
+            referencePlan={plan}
+            references={references}
+            onAddReferences={addReferences}
+            onMakePrimary={index => setReferences(prev => [prev[index], ...prev.filter((_,i)=>i!==index)])}
+            onRemoveReference={index => setReferences(prev => prev.filter((_, i) => i !== index))}
+            refSize={refSize}
+            onRefSizeChange={setRefSize}
+            profile={profile}
+            onProfileChange={setProfile}
+            minDuration={minDuration}
+            maxDuration={maxDuration}
             startSlot={startSlot}
             endSlot={endSlot}
             refVideoSlot={refVideoSlot}
@@ -545,13 +638,11 @@ export default function App() {
             onWorkflowIdChange={setWorkflowId}
             onDropFileToSlot={handleDropFileToSlot}
             onDropRemoteAssetToSlot={(m, slot) => {
-              if (slot === 'image') setReferenceSlot(m);
               if (slot === 'start') setStartSlot(m);
               if (slot === 'end') setEndSlot(m);
               if (slot === 'ref') setRefVideoSlot(m);
             }}
             onClearSlot={(slot) => {
-              if (slot === 'image') setReferenceSlot(null);
               if (slot === 'start') setStartSlot(null);
               if (slot === 'end') setEndSlot(null);
               if (slot === 'ref') setRefVideoSlot(null);
@@ -572,10 +663,12 @@ export default function App() {
 
       <PreviewModal
         target={previewTarget}
+        onNavigate={setPreviewTarget}
         resolveMediaUrl={(u) => api.resolveMediaUrl(u)}
         onClose={() => setPreviewTarget(null)}
         onRemixJob={handleRemixJob}
         onExtractLastFrame={handleExtractLastFrame}
+        allowReference={!!guidedPreset}
         onUseAsset={handleUseAsset}
       />
 

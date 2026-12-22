@@ -12,9 +12,21 @@ class Prompt(BaseModel):
     mode: Mode
 
 
+class EnhancePrompt(Prompt):
+    h3_duration: int | None = Field(default=None, ge=4, le=15)
+    references: int = Field(default=0, ge=0, le=9)
+    first_frame: bool = False
+    last_frame: bool = False
+
+
 class CreateJob(Prompt):
     negative_prompt: str = ""
-    duration_sec: Literal[3, 4, 5, 6, 7, 8]
+    duration_sec: int = Field(ge=3, le=15, strict=True)
+    ref_image_size: Literal["match", "max"] = "match"
+    extra_reference_paths: list[str] = Field(default_factory=list, max_length=8)
+    generation_profile: Literal["fast", "balanced", "quality"] = "balanced"
+    direct_1080: bool = False
+    sol_attention: bool = False
     aspect_ratio: Literal["16:9", "9:16", "1:1", "4:3"]
     quality: Literal["480p", "720p", "1080p"]
     count: Literal[1, 2, 4]
@@ -40,7 +52,13 @@ class SystemStatus(BaseModel):
     version: str
 
 
+class GenerationProfile(BaseModel):
+    label: str
+    description: str
+
+
 class WorkflowPreset(BaseModel):
+    generation_profiles: dict[str, GenerationProfile] | None = None
     id: str
     name: str
     mode: Mode
@@ -48,6 +66,8 @@ class WorkflowPreset(BaseModel):
     fps: int
     supports_image_guides: bool = False
     is_default: bool
+    resolution_matrix: dict[str, dict[str, list[int]]] | None = None
+    duration_limits: dict[str, int] | None = None
 
 
 class Breadcrumb(BaseModel):
@@ -100,6 +120,12 @@ class Extract(BaseModel):
 
 
 class Output(BaseModel):
+    frames: int | None = None
+    audio_duration_sec: float | None = None
+    sample_width: int | None = None
+    sample_height: int | None = None
+    sample_frames: int | None = None
+    sample_duration_sec: float | None = None
     index: int
     filename: str
     url: str

@@ -116,16 +116,22 @@ def remote_path(value):
 
 
 @mcp.tool()
-def generate_video(prompt: str, mode: Mode = "t2v", duration_sec: Literal[3, 4, 5, 6, 7, 8] = 5,
+def generate_video(prompt: str, mode: Mode = "t2v", duration_sec: Literal[3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] = 5,
                    aspect_ratio: Literal["16:9", "9:16", "1:1", "4:3"] = "16:9",
                    quality: Literal["480p", "720p", "1080p"] = "720p", count: Literal[1, 2, 4] = 1,
                    start_frame: str | None = None, end_frame: str | None = None, reference_video: str | None = None,
                    motion_strength: int = 5, seed: int | None = None, workflow_id: str | None = None,
-                   wait_for_completion: bool = True, download_dir: str | None = None, reference_image: str | None = None) -> dict:
+                   wait_for_completion: bool = True, download_dir: str | None = None, reference_image: str | None = None,
+                   extra_references: list[str] | None = None, ref_image_size: Literal["match", "max"] = "match",
+                   direct_1080: bool = False, sol_attention: bool = False,
+                   generation_profile: Literal["fast", "balanced", "quality"] = "balanced") -> dict:
     """提交视频任务，自动上传本机输入。默认等待并下载 MP4，多分钟任务可选异步提交。"""
     job = api("POST", "/api/jobs", json=dict(prompt=prompt, mode=mode, duration_sec=duration_sec,
               aspect_ratio=aspect_ratio, quality=quality, count=count, start_frame_path=remote_path(start_frame),
               end_frame_path=remote_path(end_frame), reference_video_path=remote_path(reference_video), reference_image_path=remote_path(reference_image),
+              extra_reference_paths=[remote_path(p) for p in extra_references or []],
+              generation_profile="fast" if sol_attention and generation_profile == "balanced" else generation_profile,
+              ref_image_size=ref_image_size, direct_1080=direct_1080, sol_attention=sol_attention,
               motion_strength=motion_strength, seed=seed, workflow_id=workflow_id,
               source=os.environ.get("COMFY_STUDIO_SOURCE", "codex")))
     jid = job["id"]

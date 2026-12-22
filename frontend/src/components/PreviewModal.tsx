@@ -1,38 +1,50 @@
 import React, { useEffect } from 'react';
 import { Download, RotateCcw, Scissors, X } from 'lucide-react';
 import { AssetFile, JobOutput, VideoJob } from '../types/studio';
+import { ZoomImage } from './ZoomImage';
 import { MODE_LABELS } from '../lib/format';
 
 export type PreviewTarget =
-  | { kind: 'asset'; asset: AssetFile }
+  | { kind: 'asset'; asset: AssetFile; images:AssetFile[] }
   | { kind: 'video'; job: VideoJob; output: JobOutput }
   | null;
 
 interface Props {
   target: PreviewTarget;
+  onNavigate: (target:PreviewTarget)=>void;
   resolveMediaUrl: (url: string) => string;
   onClose: () => void;
   onRemixJob: (job: VideoJob) => void;
   onExtractLastFrame: (jobId: string, outputIndex: number) => void;
-  onUseAsset: (asset: AssetFile, slot: 'start' | 'end' | 'ref') => void;
+  allowReference: boolean;
+  onUseAsset: (asset: AssetFile, slot: 'start' | 'end' | 'ref' | 'image') => void;
 }
 
 export const PreviewModal: React.FC<Props> = ({
-  target,
+  target, onNavigate,
   resolveMediaUrl,
   onClose,
   onRemixJob,
   onExtractLastFrame,
-  onUseAsset,
+  allowReference, onUseAsset,
 }) => {
+  const images=target?.kind==='asset' && target.asset.media_type==='image' ? target.images : [];
+  const position=target?.kind==='asset' ? images.findIndex(m=>m.path===target.asset.path) : -1;
   useEffect(() => {
     if (!target) return;
     const onKey = (e: KeyboardEvent) => {
+      if(document.querySelector('dialog[open]'))return;
       if (e.key === 'Escape') onClose();
+      if(position<0 || images.length<2 || e.altKey || e.metaKey || e.ctrlKey)return;
+      if(e.key==='ArrowLeft' || e.key==='ArrowRight'){
+        e.preventDefault();
+        const next=(position+(e.key==='ArrowRight'?1:-1)+images.length)%images.length;
+        onNavigate({kind:'asset',asset:images[next],images});
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [target, onClose]);
+  }, [target, onClose, onNavigate, position, images]);
 
   if (!target) return null;
 
@@ -57,6 +69,7 @@ export const PreviewModal: React.FC<Props> = ({
                 : `${MODE_LABELS[target.job.mode]} · ${target.output.width}×${target.output.height} · ${target.output.duration_sec}s · Seed ${target.output.seed}`}
             </p>
           </div>
+          {images.length>1 && <span className="ml-auto whitespace-nowrap text-xs text-zinc-500">← {position+1} / {images.length} →</span>}
           <button
             onClick={onClose}
             className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-900 dark:hover:text-white"
@@ -66,7 +79,7 @@ export const PreviewModal: React.FC<Props> = ({
         </div>
 
         {/* 媒体展示区 */}
-        <div className="flex-1 bg-zinc-950 flex items-center justify-center min-h-[320px] max-h-[65vh] overflow-hidden">
+        <div className="flex-1 bg-zinc-950 flex items-center justify-center min-h-0 max-h-[65vh] overflow-hidden">
           {target.kind === 'asset' ? (
             target.asset.media_type === 'video' ? (
               <video
@@ -78,11 +91,9 @@ export const PreviewModal: React.FC<Props> = ({
             ) : target.asset.media_type === 'audio' ? (
               <audio src={resolveMediaUrl(target.asset.file_url)} controls autoPlay />
             ) : (
-              <img
-                src={resolveMediaUrl(target.asset.file_url)}
-                alt={target.asset.name}
-                className="max-w-full max-h-[65vh] object-contain"
-              />
+              <div className="h-[62dvh] w-full">
+                <ZoomImage src={resolveMediaUrl(target.asset.file_url)} alt={target.asset.name} />
+              </div>
             )
           ) : target.output.url ? (
             <video
@@ -144,10 +155,14 @@ export const PreviewModal: React.FC<Props> = ({
             </>
           ) : (
             <>
-              <span className="text-xs text-zinc-500">可将此远端素材直接填入生成槽位</span>
+              <span className="text-xs text-zinc-500">{target.asset.media_type==='image' ? '滚轮缩放 · 按住左键拖动 · 双击复位' : '可将此远端素材直接填入生成槽位'}</span>
               <div className="flex items-center gap-2">
                 {target.asset.media_type === 'image' && (
                   <>
+                    {allowReference && <button className="text-xs font-medium" onClick={()=>{
+                      onUseAsset(target.asset,'image');
+                      onClose();
+                    }}>添加参考图</button>}
                     <button
                       onClick={() => {
                         onUseAsset(target.asset, 'start');

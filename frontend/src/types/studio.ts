@@ -1,8 +1,9 @@
 export type GenerationMode = 't2v' | 'i2v' | 'flf2v' | 'v2v';
 export type MediaType = 'image' | 'video' | 'audio';
 export type MediaFilter = 'all' | MediaType;
-export type DurationSec = 3 | 4 | 5 | 6 | 7 | 8;
+export type DurationSec = 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15;
 export type AspectRatio = '16:9' | '9:16' | '1:1' | '4:3';
+export type GenerationProfile = 'fast' | 'balanced' | 'quality';
 export type QualityTier = '480p' | '720p' | '1080p';
 export type BatchCount = 1 | 2 | 4;
 export type JobSource = 'web' | 'codex' | 'workbuddy' | 'api';
@@ -27,6 +28,9 @@ export interface WorkflowPreset {
   description: string;
   fps: number;
   supports_image_guides?: boolean;
+  duration_limits?: Record<QualityTier, DurationSec>;
+  generation_profiles?: Record<GenerationProfile, { label: string; description: string }>;
+  resolution_matrix?: Record<QualityTier, Record<AspectRatio, [number, number]>>;
   is_default: boolean;
 }
 
@@ -65,6 +69,12 @@ export interface AssetListResponse {
 }
 
 export interface JobOutput {
+  frames?: number;
+  audio_duration_sec?: number;
+  sample_width?: number;
+  sample_height?: number;
+  sample_frames?: number;
+  sample_duration_sec?: number;
   index: number;
   filename: string;
   url: string;
@@ -94,6 +104,11 @@ export interface VideoJob {
   motion_strength: number;
   seed: number;
   reference_image_path?: string | null;
+  ref_image_size?: 'match' | 'max';
+  extra_reference_paths?: string[];
+  generation_profile?: GenerationProfile;
+  direct_1080?: boolean;
+  sol_attention?: boolean;
   start_frame_path: string | null;
   end_frame_path: string | null;
   reference_video_path: string | null;
@@ -118,6 +133,11 @@ export interface CreateJobRequest {
   quality: QualityTier;
   count: BatchCount;
   reference_image_path?: string | null;
+  ref_image_size?: 'match' | 'max';
+  extra_reference_paths?: string[];
+  generation_profile?: GenerationProfile;
+  direct_1080?: boolean;
+  sol_attention?: boolean;
   start_frame_path?: string | null;
   end_frame_path?: string | null;
   reference_video_path?: string | null;
@@ -128,6 +148,7 @@ export interface CreateJobRequest {
 }
 
 export interface SlotMedia {
+  localFile?: File;
   path: string;
   name: string;
   previewUrl: string;

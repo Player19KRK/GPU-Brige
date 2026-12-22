@@ -89,13 +89,15 @@ def test_h3_reference_and_optional_anchors():
     from app.config import BASE
     mapper = Mapper(Settings(workflows_config=BASE.parent / "config/h3.yaml"))
     flow = mapper.select("i2v", None)
-    for duration in range(3, 9):
+    for duration in range(4, 16):
         for mask in range(1, 8):
             slots = [k for i, k in enumerate(("reference_image", "start_image", "end_image")) if mask & (1 << i)]
             values = dict(prompt="orbit", width=832, height=480, frames=duration * 24 + 1, output_frames=duration * 24)
             graph = mapper.graph(flow, dict(values, **{k: k + ".png" for k in slots}), 42)
             assert graph["h_ref"]["inputs"]["prompt"] == "orbit"
+            assert graph["h_ref"]["inputs"]["length"] == duration * 24 + (5-duration*24) % 17
             assert graph["trim"]["inputs"]["length"] == duration * 24
+            assert graph["audio_trim"]["inputs"]["duration"] == duration
             assert ("ref_images.ref_image_0" in graph["h_ref"]["inputs"]) == ("reference_image" in slots)
             source = ["h_ref", 0]
             for slot, frame in (("start_image", 0), ("end_image", duration * 24 - 1)):
@@ -111,6 +113,8 @@ def test_h3_reference_and_optional_anchors():
 def test_h3_sampling_grid_and_output_size():
     from app.config import BASE
     mapper = Mapper(Settings(workflows_config=BASE.parent / "config/h3.yaml"))
+    assert mapper.matrix["1080p"]["16:9"] == [1920, 1080]
+    assert mapper.matrix["1080p"]["9:16"] == [1080, 1920]
     for ratios in mapper.matrix.values():
         for width, height in ratios.values():
             for mode in ("t2v", "i2v"):
@@ -119,7 +123,11 @@ def test_h3_sampling_grid_and_output_size():
                 if mode == "i2v":
                     values.update(start_image="a.png", end_image="b.png")
                 graph = mapper.graph(flow, values, 42)
+                assert graph["audio_decode"]["inputs"] == {"samples": ["film", 0], "vae": ["h_audio_vae", 0]}
+                assert graph["audio_trim"]["inputs"] == {"audio": ["audio_decode", 0], "start_index": 0, "duration": 5}
+                assert graph["video"]["inputs"]["audio"] == ["audio_trim", 0]
                 ref = graph["h_ref"]["inputs"]
+                assert ref["length"] == 124
                 assert ref["width"] % 32 == ref["height"] % 32 == 0
                 if width % 32 or height % 32:
                     crop = graph["output_crop"]["inputs"]
@@ -131,6 +139,100 @@ def test_h3_sampling_grid_and_output_size():
                         for slot in ("start_image", "end_image"):
                             assert graph[slot + "_guide"]["inputs"]["image"] == [slot + "_pad", 0]
                             pad = graph[slot + "_pad"]["inputs"]
-                            assert (pad["left"], pad["top"]) == (crop["x"], crop["y"])
+                            assert (pad["padding_type.left"], pad["padding_type.top"]) == (crop["x"], crop["y"])
                 else:
                     assert "output_crop" not in graph
+                if mode == "i2v":
+                    assert "start_image_fit" not in graph
+                    values["start_image_size"] = (832, 480)
+                    values["end_image_size"] = (480, 832)
+                    graph = mapper.graph(flow, values, 42)
+                    for slot, (sw, sh) in [("start_image",(832,480)), ("end_image",(480,832))]:
+                        fit = graph.get(slot+"_fit", {}).get("inputs", {"width":sw,"height":sh})
+                        pad = graph[slot+"_pad"]["inputs"]
+                        assert pad["padding_style"] == "mirror image"
+                        assert fit["width"] + pad["padding_type.left"] + pad["padding_type.right"] == ref["width"]
+                        assert fit["height"] + pad["padding_type.top"] + pad["padding_type.bottom"] == ref["height"]
+                        assert abs(fit["width"] * sh - fit["height"] * sw) <= max(sw, sh)
+
+
+def test_h3_log(tmp_path):
+    import json
+    from app.services.job_manager import record_h3
+    record_h3(tmp_path, "test", 0, "sampling", {"sample_frames": 124})
+    record_h3(tmp_path, "test", 0, "output", {"frames": 120})
+    sample, output = [json.loads(line) for line in (tmp_path / "h3.jsonl").read_text().splitlines()]
+    assert sample["sample_frames"] == 124 and output["frames"] == 120
+    assert sample["job_id"] == output["job_id"] == "test"
+
+
+def test_h3_structure():
+    from app.schemas import EnhancePrompt
+    from app.services.prompt_enhancer import structure_h3
+    line = "[Shot 1] A cup. [Shot 2] At 00:03.500, (S1) says: <d>[Chinese] 茶泡好了。</d>"
+    req = EnhancePrompt(prompt=line, mode="i2v", h3_duration=8, first_frame=True, last_frame=True)
+    base = structure_h3(req)
+    assert "Shot 2" in base.splitlines()[0] and "8.00-second" in base and line in base
+    req.references = 2
+    result = structure_h3(req)
+    assert "<Picture 2>" in result and line in result
+    sections = ["subject_definitions", "summary", "retention_analysis", "detailed_description",
+                "overall_soundscape", "non_diegetic_music"]
+    assert [part.split(":")[0] for part in result.split("\n\n")] == sections
+    req.prompt = result
+    assert structure_h3(req) == result
+
+
+def test_native_h3_plan(tmp_path):
+    import pytest
+    from fastapi import HTTPException
+    from app.config import BASE
+    mapper = Mapper(Settings(workflows_config=BASE.parent / "config" / "h3.yaml"))
+    flow = mapper.select("t2v", None)
+    req = CreateJob(prompt="tea", mode="t2v", count=1, quality="720p", duration_sec=5, aspect_ratio="16:9")
+    for seconds, frames in [(4,107),(5,124),(8,192),(10,243),(15,362)]:
+        req.duration_sec = seconds
+        assert mapper.dimensions(flow, req) == (1344,756,frames)
+    req.duration_sec = 3
+    with pytest.raises(HTTPException):
+        mapper.dimensions(flow, req)
+    assert mapper.dimensions(flow, req, retry=True)[2] == 73
+    assert req.generation_profile == "balanced"
+    req.quality, req.duration_sec = "1080p", 15
+    with pytest.raises(HTTPException):
+        mapper.dimensions(flow, req)
+    req.duration_sec = 5
+    assert mapper.dimensions(flow, req) == (1920, 1080, 124)
+    job = req.model_dump() | dict(workflow_id=flow["id"], fps=24, width=1920, height=1080, frames=124)
+    values = asyncio.run(mapper.values(job, None, None))
+    graph = mapper.graph(flow, values, 123)
+    assert graph["h_ref"]["inputs"]["height"] == 1088
+    assert "output_scale" not in graph
+    assert graph["video"]["inputs"]["codec"] == "none"
+    assert graph["video"]["inputs"]["images"] == ["output_crop",0]
+    assert graph["output_crop"]["inputs"]["image"] == ["trim",0]
+    values.update(reference_image="tea.png", extra_images=["cup.png"], ref_image_size="max")
+    graph = mapper.graph(mapper.select("i2v", None), values, 123)
+    inputs = graph["h_ref"]["inputs"]
+    assert inputs["ref_image_size"] == "max"
+    assert inputs["ref_images.ref_image_1"] == ["reference_image_1",0]
+    assert graph["reference_image_1"]["inputs"]["image"] == "cup.png"
+    assert graph["h_guide"]["class_type"] == "BasicGuider"
+    assert "negative_prompt" not in inputs
+    assert "sparse" not in graph
+    high = mapper.graph(flow, values | {"generation_profile": "quality"}, 123)
+    assert "h_pika" not in high
+    assert high["h_pick"]["inputs"]["sampler_name"] == "res_multistep"
+    assert high["h_sigmas"]["inputs"]["steps"] == 20
+    assert high["sparse"]["inputs"]["model"] == ["h_unet", 0]
+    fast = mapper.graph(flow, values | {"generation_profile": "fast"}, 123)
+    assert fast["h_guide"]["inputs"]["model"] == ["sparse", 0]
+    assert fast["sparse"]["inputs"]["model"] == ["h_pika", 0]
+    assert fast["sparse"]["inputs"]["sink_conditioning"] == "exact_kv_and_rows"
+    db = Database(tmp_path / "test.db")
+    db.insert(job | dict(generation_profile="quality", id="new", outputs=[], status="queued", created_at="today", seed=4,
+                         extra_reference_paths=["cup.png"], ref_image_size="max"))
+    saved = CreateJob.model_validate(db.get("new"))
+    assert saved.generation_profile == "quality"
+    assert saved.extra_reference_paths == ["cup.png"] and saved.ref_image_size == "max"
+    db.conn.close()
