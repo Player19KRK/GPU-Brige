@@ -15,21 +15,38 @@ import {
   Trash2,
   XCircle,
 } from 'lucide-react';
-import { UpscalePicker, names } from './UpscalePicker';
-import { JobOutput, VideoJob, WorkflowPreset, Upscaler } from '../types/studio';
+import { FrameCapture, type CaptureAction } from './FrameCapture';
+import { VideoTimeline } from './VideoTimeline';
+import { OutputUpscale, names, type UpscaleAction } from './UpscalePicker';
+import { JobOutput, VideoJob, WorkflowPreset } from '../types/studio';
 import { formatRelativeTime, MODE_LABELS } from '../lib/format';
 
 interface Props {
   jobs: VideoJob[];
   presets: WorkflowPreset[];
-  onUpscale: (job: VideoJob, index: number, model: Upscaler) => Promise<void>;
+  onUpscale: UpscaleAction;
   resolveMediaUrl: (url: string) => string;
   onCancelJob: (jobId: string) => void;
   onDeleteJob: (jobId: string) => void;
   onRetryJob: (job: VideoJob) => Promise<boolean>;
   onRemixJob: (job: VideoJob) => void;
+  onCapture: CaptureAction;
   onExtractLastFrame: (jobId: string, outputIndex: number) => void;
   onPreviewVideo: (job: VideoJob, output: JobOutput) => void;
+}
+
+function RemixButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="inline-flex items-center gap-1 px-1.5 py-1.5 rounded-lg text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+      title="将提示词、素材与生成设置回填至底部控制台"
+    >
+      <RotateCcw className="w-3.5 h-3.5" />
+      复用参数
+    </button>
+  );
 }
 
 function RetryButton({ job, onRetry }: { job: VideoJob; onRetry: Props['onRetryJob'] }) {
@@ -153,15 +170,31 @@ export const GalleryCanvas: React.FC<Props> = ({
   onDeleteJob,
   onRetryJob,
   onRemixJob,
-  onExtractLastFrame,
+  onExtractLastFrame, onCapture,
   onPreviewVideo,
 }) => {
+  const gallery = React.useRef<HTMLElement>(null);
+  React.useEffect(() => {
+    const root = gallery.current;
+    if (!root) return;
+    const observer = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting || !(entry.target instanceof HTMLVideoElement)) continue;
+        const video = entry.target;
+        if (video.dataset.cover) video.poster = video.dataset.cover;
+        observer.unobserve(video);
+      }
+    }, { root, rootMargin: '260px 0px' });
+    root.querySelectorAll<HTMLVideoElement>('video[data-cover]').forEach(video => {
+      if (video.getAttribute('poster') !== video.dataset.cover) observer.observe(video);
+    });
+    return () => observer.disconnect();
+  }, [jobs, resolveMediaUrl]);
   const activeJobs = jobs.filter((j) => j.status === 'queued' || j.status === 'running');
-  const presetFor = (job: VideoJob) => presets.find(w => w.id === job.workflow_id);
   const historyJobs = jobs.filter((j) => j.status !== 'queued' && j.status !== 'running');
 
   return (
-    <main className="studio-gallery min-h-0 flex-1 overflow-y-auto p-3 sm:p-4 space-y-4">
+    <main ref={gallery} className="studio-gallery min-h-0 flex-1 overflow-y-auto p-3 sm:p-4 space-y-4">
       {/* 1. 运行中 / 排队中任务卡片 */}
       {activeJobs.length > 0 && (
         <section className="space-y-3">
@@ -178,7 +211,7 @@ export const GalleryCanvas: React.FC<Props> = ({
                 key={job.id}
                 className="min-w-0 p-3 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 space-y-2"
               >
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-x-1.5 gap-y-1 flex-wrap">
                     <SourceBadge source={job.source} />
                     <span className="px-1.5 py-0.5 rounded-md text-xs font-medium bg-sky-50 text-sky-700 dark:bg-sky-950 dark:text-sky-300">
@@ -188,13 +221,17 @@ export const GalleryCanvas: React.FC<Props> = ({
                       {job.duration_sec} 秒 · {job.aspect_ratio} · {job.quality}{job.count > 1 && ' ×' + job.count}
                     </span>
                   </div>
-                  <button
-                    onClick={() => onCancelJob(job.id)}
-                    className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs text-zinc-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
-                  >
-                    <XCircle className="w-3.5 h-3.5" />
-                    取消
-                  </button>
+                  <div className="ml-auto flex shrink-0 items-center gap-1">
+                    <RemixButton onClick={() => onRemixJob(job)} />
+                    <button
+                      type="button"
+                      onClick={() => onCancelJob(job.id)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs text-zinc-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
+                    >
+                      <XCircle className="w-3.5 h-3.5" />
+                      取消
+                    </button>
+                  </div>
                 </div>
 
                 <PromptExcerpt text={job.prompt} />
@@ -264,14 +301,7 @@ export const GalleryCanvas: React.FC<Props> = ({
                   </div>
 
                   <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      onClick={() => onRemixJob(job)}
-                      className="inline-flex items-center gap-1 px-1.5 py-1.5 rounded-lg text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
-                      title="将提示词、素材与全部参数回填至底部控制台"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                      复用参数
-                    </button>
+                    <RemixButton onClick={() => onRemixJob(job)} />
                     <button
                       onClick={() => {
                         if (window.confirm('确定删除这条任务记录和对应的生成视频吗？')) {
@@ -309,8 +339,8 @@ export const GalleryCanvas: React.FC<Props> = ({
                 {job.outputs.length > 0 && (
                   <div className={job.outputs.length > 1 ? 'studio-outputs' : ''}>
                     {job.outputs.map((out) => {
-                      const preset = presetFor(job);
-                      const videoUrl = resolveMediaUrl(out.url);
+                      const player = React.createRef<HTMLVideoElement>();
+                      const videoUrl = resolveMediaUrl(out.url && out.url.startsWith('/api/outputs/') ? out.url + '?preview=1' : out.url);
                       const thumbUrl = resolveMediaUrl(out.thumbnail_url);
                       const downloadUrl = resolveMediaUrl(out.download_url || out.url);
                       return (
@@ -324,16 +354,23 @@ export const GalleryCanvas: React.FC<Props> = ({
                           >
                             {videoUrl ? (
                               <video
+                                ref={player} data-fps={job.fps} crossOrigin="anonymous"
                                 src={videoUrl}
-                                poster={thumbUrl}
+                                data-cover={thumbUrl}
                                 preload={thumbUrl ? 'none' : 'metadata'}
                                 muted
                                 loop
                                 playsInline
-                                onMouseEnter={(e) => {
-                                  e.currentTarget.play().catch(() => {});
+                                onMouseEnter={e => {
+                                  const video = e.currentTarget;
+                                  video.dataset.hover = String(window.setTimeout(() => {
+                                    if (video.isConnected && video.matches(':hover')) void video.play().catch(err => {
+                                      if (err.name !== 'AbortError') console.warn('视频预览失败', err.message);
+                                    });
+                                  }, 220));
                                 }}
-                                onMouseLeave={(e) => {
+                                onMouseLeave={e => {
+                                  clearTimeout(Number(e.currentTarget.dataset.hover));
                                   e.currentTarget.pause();
                                 }}
                                 className="w-full h-full object-contain"
@@ -355,8 +392,10 @@ export const GalleryCanvas: React.FC<Props> = ({
                             </span>}
                           </div>
 
+                          {videoUrl && <VideoTimeline player={player} seconds={out.duration_sec} />}
                           {/* 成品底部操作栏 */}
                           <div className="px-2 py-1.5 bg-zinc-50 dark:bg-zinc-900/95 flex flex-wrap items-center justify-between gap-1 border-t border-zinc-200/70 dark:border-zinc-800">
+                            {videoUrl && <FrameCapture player={player} filename={out.filename} onCapture={onCapture} />}
                             <button
                               onClick={() => onExtractLastFrame(job.id, out.index)}
                               className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200/70 dark:hover:bg-zinc-800 transition-colors"
@@ -366,9 +405,7 @@ export const GalleryCanvas: React.FC<Props> = ({
                               截尾帧接力
                             </button>
 
-                            {job.status === 'completed' && job.quality !== '1080p' && !!preset?.upscale_models?.length && (
-                              <UpscalePicker preset={preset} onPick={id => onUpscale(job, out.index, id)} />
-                            )}
+                            <OutputUpscale job={job} output={out} presets={presets} onUpscale={onUpscale} />
                             {out.native_url && <a className="text-xs px-1 py-1" href={resolveMediaUrl(out.native_url + '?download=1')} download>720p 原片</a>}
                             {downloadUrl ? (
                               <a

@@ -6,7 +6,7 @@ import httpx
 from app.config import BASE
 
 
-def inspect_workflows(cfg):
+def inspect_workflows(cfg, *, motion=False, anyflow=None):
     classes = set()
     models = set()
     for flow in cfg.workflows()["workflows"]:
@@ -21,6 +21,15 @@ def inspect_workflows(cfg):
             classes.update(("BlockSparseAttention", "BasicScheduler"))
         if flow.get("supports_image_guides"):
             classes.update(("LoadImage", "MiniMaxH3AddGuide", "ImageScale", "PadImageNode", "ImageCrop"))
+    if motion:
+        classes.add("LoraLoaderModelOnly")
+        models.add(("LoraLoaderModelOnly", "lora_name", "h3_motion_lora.safetensors"))
+    if anyflow:
+        classes.update(("MiniMaxH3SigmaShift", "AnyFlow2LoraLoader", "AnyFlow2Sigmas"))
+        models.add(("UNETLoader", "unet_name", anyflow["unet"]))
+        models.add(("AnyFlow2LoraLoader", "lora_name", anyflow["anyflow_lora"]))
+        if "vae" in anyflow:
+            models.add(("VAELoader", "vae_name", anyflow["vae"]))
     with httpx.Client(base_url=cfg.comfyui_url, timeout=15, trust_env=False) as http:
         queue = http.get("/queue").raise_for_status().json()
         if not {"queue_running", "queue_pending"} <= queue.keys():

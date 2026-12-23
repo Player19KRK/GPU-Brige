@@ -114,6 +114,39 @@ python models.py "C:\ComfyUI\models" --download
 
 刷新或重启 ComfyUI，再运行 `python bridge.py doctor`。它核对队列、23 类节点与 5 项模型名称，不加载权重。模型位于子目录时，请按 ComfyUI 实际枚举名称调整 [H3 工作流](backend/workflows/h3_t2v.json)。缺节点先检查 ComfyUI 版本。显卡不支持相应量化格式时需要换用兼容工作流。`config/test-only.yaml` 和 `*_default.json` 是测试夹具。
 
+## 工作台与 H3 高级设置
+
+- 素材库支持按修改时间、文件名、大小、类型和分辨率排序。浏览器记住选择，文件夹置顶。单张参考图可直接拖到首帧或尾帧，多张时先展开。
+- 队列和历史作品可以复用参数与种子。生成前的估时考虑参考图数量、首尾帧、采样步数和历史耗时，未计入排队时间。
+- 作品卡片按需加载静音预览，拖动进度条可定位。打开作品或下载时使用原片。「截取当前帧」从原视频提取 PNG，保存到素材库当前文件夹。
+- 「高级 → 生成节点」直接调整采样参数，保留输入的提示词。快速和均衡固定为 6 步，默认质量档为 20 步。CFG 和参考图引导默认为 1，偏离默认值会增加条件计算。构图与时间通过首尾帧引导，可能涉及裁切。
+
+### 可选的运动幅度
+
+默认值 0 不加载运动权重。要启用滑杆，将 [H3 Motion LoRA](https://github.com/matlowai/ComfyUI-Dials/blob/5984e0865fa1e989c4791012042fb8a9d0b720b7/dials/h3_motion_lora.safetensors) 保存为 `models/loras/h3_motion_lora.safetensors`，刷新 ComfyUI 模型列表。文件 SHA-256 为 `8118fc666905a2a47c89c8b669993c4a5d6ee2cd1baab885be660a25f0bf1385`。
+
+API 字段 `h3_motion` 范围为 -3.2 至 +3.2。负值倾向减弱运动，正值倾向增强运动。该值传给 `LoraLoaderModelOnly.strength_model`，可能同时影响主体和镜头。效果随模型、参考图和种子而变。仅验证了节点连接及权重变化，未验证各种组合的成片效果。
+
+### 可选的 AnyFlow 2.0 质量档
+
+保留基础模型。另在 ComfyUI 中准备下方列出的扩散模型、LoRA 和 VAE，确认可用节点包含 `MiniMaxH3SigmaShift`、`AnyFlow2LoraLoader` 和 `AnyFlow2Sigmas`。在 [config/h3.yaml](config/h3.yaml) 的 `generation_profiles` 下替换原有的 `quality` 项，保留 `fast` 和 `balanced`。
+
+```yaml
+  quality:
+    label: 质量
+    description: 720p 原片用 AnyFlow 2.0 四步全注意力，其他原生尺寸用 H3 20 步 SOL
+    sol: true
+    base_steps: 20
+    by_resolution:
+      720p:
+        sol: false
+        unet: minimax_h3_ref2va_bf16.safetensors
+        anyflow_lora: AnyFlow2-H3-Ref2VA-33B-4step.pt
+        vae: minimax_h3_video_vae_fp16.safetensors
+```
+
+重启工作台后，720p 质量档和 1080p 超分所用的 720p 质量档原片启用 AnyFlow。480p 和实验性 1080p 直采保持原流程。上述可选权重不在默认下载清单中，仅提交用到它们的任务时检查。
+
 ## 可选的 1080p 超分
 
 只需要原生生成时无需配置。启用前请在 GPU 主机单独启动一个仅监听本机 8197 端口的 ComfyUI，使用独立的输入和输出目录。主服务仍负责原生生成。两个服务共用显卡，工作台会在切换时按可用显存卸载空闲模型，请勿同时向这两个服务提交其他工作。

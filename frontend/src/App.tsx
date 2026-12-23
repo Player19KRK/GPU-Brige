@@ -1,4 +1,5 @@
-import { approximateTime, estimateSeconds } from './lib/generationTime';
+import { usesAnyFlow } from './types/studio';
+import { approximateTime, estimateSeconds, estimateTime } from './lib/generationTime';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AspectRatio,
@@ -8,6 +9,7 @@ import {
   DurationSec,
   GenerationMode,
   GenerationProfile,
+  H3Tuning,
   MediaFilter,
   QualityTier,
   SlotMedia,
@@ -22,6 +24,7 @@ import {
 import { loadStudioConfig, saveStudioConfig, StudioApiClient } from './lib/api';
 import { TopBar } from './components/TopBar';
 import { AssetSidebar } from './components/AssetSidebar';
+import { captureFrame } from './components/FrameCapture';
 import { GalleryCanvas } from './components/GalleryCanvas';
 import { DuplicateReview } from './components/DuplicateReview';
 import { useReferencePlan } from './lib/useReferencePlan';
@@ -67,6 +70,7 @@ export default function App() {
   const [prompt, setPrompt] = useState('');
   const [negativePrompt, setNegativePrompt] = useState('');
   const [duration, setDuration] = useState<DurationSec>(5);
+  const [tuning, setTuning] = useState<H3Tuning>({});
   const [refSize, setRefSize] = useState<'match' | 'max'>('match');
   const [profile, setProfile] = useState<GenerationProfile>('balanced');
   const [references, setReferences] = useState<SlotMedia[]>([]);
@@ -339,16 +343,20 @@ export default function App() {
     if (list.length === 0) return;
     setUploadingCount((c) => c + list.length);
     let okCount = 0;
-    for (const file of list) {
-      try {
-        await api.uploadAsset(file, targetFolder);
-        okCount += 1;
-      } catch (err) {
-        pushToast(`上传 ${file.name} 失败：${err instanceof Error ? err.message : ''}`, 'error');
-      } finally {
-        setUploadingCount((c) => Math.max(0, c - 1));
+    const pending = list.values();
+    const upload = async () => {
+      for (const file of pending) {
+        try {
+          await api.uploadAsset(file, targetFolder);
+          okCount += 1;
+        } catch (err) {
+          pushToast(`上传 ${file.name} 失败：${err instanceof Error ? err.message : ''}`, 'error');
+        } finally {
+          setUploadingCount((c) => Math.max(0, c - 1));
+        }
       }
-    }
+    };
+    await Promise.all([upload(), upload()]);
     if (okCount > 0) {
       pushToast(`已上传 ${okCount} 个素材到大电脑`, 'success');
       fetchAssets();
@@ -406,14 +414,29 @@ export default function App() {
     fetchAssets();
   };
 
+  const canFrame = guidedMode && !endSlot && (!!startSlot || references.length === 1);
+  const camera = canFrame ? tuning.h3_camera : undefined;
+  const activeTuning: H3Tuning = {
+    ...tuning, h3_camera: camera,
+    h3_travel: camera && camera !== 'lock' ? tuning.h3_travel : undefined,
+    h3_hold: guidedMode && (startSlot || camera) ? tuning.h3_hold : undefined,
+    h3_arrival: guidedMode && (endSlot || (camera && camera !== 'lock')) ? tuning.h3_arrival : undefined,
+    h3_ref_weight: guidedMode && referenceSlot ? tuning.h3_ref_weight : undefined,
+  };
+  const resetSampler = () => setTuning(({ h3_steps, h3_lora_strength, h3_sol_start, ...rest }) => rest);
+
   const generationParams = {
+    ...(preset?.id === 'h3_t2v' || preset?.id === 'h3_i2v' ? activeTuning : {}),
+    start_frame_path: mode === 'i2v' || mode === 'flf2v' ? startSlot?.path ?? null : null,
+    end_frame_path: guidedMode || mode === 'flf2v' ? endSlot?.path ?? null : null,
     mode, duration_sec: duration, aspect_ratio: aspectRatio, quality, count,
     ref_image_size: guidedMode && referenceSlot ? refSize : 'match' as const,
     generation_profile: preset?.generation_profiles ? profile : undefined,
     upscale_model: quality === '1080p' && preset?.upscale_models?.length ? upscaler ?? preset.default_upscale : undefined,
   };
-  const estimatedSeconds = preset ? estimateSeconds({
-    ...generationParams, workflow_id: preset.id, referenceCount: guidedMode ? plan.outputCount : 0,
+  const estimate = preset ? estimateTime({
+    ...generationParams, sol_attention: profile === 'quality' && !usesAnyFlow(preset, quality),
+    workflow_id: preset.id, referenceCount: guidedMode ? plan.outputCount : 0,
   }, jobs) : null;
 
   const showSubmitted = (job: VideoJob, message: string) => {
@@ -432,13 +455,11 @@ export default function App() {
         ...generationParams,
         prompt: prompt.trim(),
         negative_prompt: limits ? "" : negativePrompt.trim(),
-        start_frame_path: mode === 'i2v' || mode === 'flf2v' ? startSlot?.path ?? null : null,
         reference_image_path: paths[0] ?? null,
         extra_reference_paths: paths.slice(1),
-        end_frame_path: guidedMode || mode === 'flf2v' ? endSlot?.path ?? null : null,
         reference_video_path: mode === 'v2v' ? refVideoSlot?.path ?? null : null,
         workflow_id: workflowId || null,
-        motion_strength: motionStrength,
+        motion_strength: limits ? undefined : motionStrength,
         seed: seedText.trim() ? Number(seedText.trim()) : null,
         source: 'web',
       });
@@ -447,6 +468,16 @@ export default function App() {
       pushToast(err instanceof Error ? err.message : '提交任务失败', 'error');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleUpscale = async (job: VideoJob, index: number, model: Upscaler) => {
+    try {
+      const next = await api.upscaleJob(job.id, index, model);
+      showSubmitted(next, '已提交 1080p 超分');
+      setPreviewTarget(null);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '提交超分失败', 'error');
     }
   };
 
@@ -484,11 +515,39 @@ export default function App() {
       return media ? [media] : [];
     }));
     setProfile(job.generation_profile ?? (job.sol_attention ? 'fast' : 'balanced'));
+    setSeedText(String(job.seed));
+    // A historical upscale can inherit an earlier source model from a different resolution.
+    const qualityTier = job.generation_profile === 'quality';
+    const base = qualityTier && !usesAnyFlow(workflows.find(w => w.id === job.workflow_id), job.quality);
+    const steps = job.h3_steps;
+    setTuning({
+      h3_motion: job.h3_motion || undefined,
+      h3_cfg: job.h3_cfg, h3_ref_weight: job.h3_ref_weight,
+      h3_camera: job.h3_camera, h3_travel: job.h3_travel,
+      h3_hold: job.h3_hold, h3_arrival: job.h3_arrival,
+      h3_steps: qualityTier && steps && (base ? steps >= 12 : steps <= 6) ? steps : undefined,
+      h3_lora_strength: base ? undefined : job.h3_lora_strength,
+      h3_sol_start: base || job.generation_profile === 'fast' ? job.h3_sol_start : undefined,
+    });
     setRefSize(job.ref_image_size ?? 'match');
     setStartSlot(restore(job.start_frame_path));
     setEndSlot(restore(job.end_frame_path));
     setRefVideoSlot(restore(job.reference_video_path, 'video'));
     pushToast('已回填全部生成参数，可直接微调再生成', 'info');
+  };
+
+  const handleCapture = async (video: HTMLVideoElement, filename: string) => {
+    const folder = folderRef.current;
+    try {
+      video.pause();
+      const saved = config.demoMode
+        ? await api.uploadAsset(await captureFrame(video, filename), folder)
+        : await api.saveFrame(video, folder);
+      pushToast(`已保存到素材库 / ${saved.path}`, 'success');
+      if (folder === folderRef.current) void fetchAssets();
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '保存当前帧失败', 'error');
+    }
   };
 
   const handleExtractLastFrame = async (jobId: string, outputIndex: number) => {
@@ -610,21 +669,15 @@ export default function App() {
               pushToast('已删除任务记录', 'info');
             }}
             presets={workflows}
-            onUpscale={async (job, index, model) => {
-              try {
-                showSubmitted(await api.upscaleJob(job.id, index, model), '已提交 1080p 超分');
-              } catch (err) {
-                pushToast(err instanceof Error ? err.message : '提交超分失败', 'error');
-              }
-            }}
+            onUpscale={handleUpscale}
             onRetryJob={handleRetryJob}
             onRemixJob={handleRemixJob}
-            onExtractLastFrame={handleExtractLastFrame}
+            onExtractLastFrame={handleExtractLastFrame} onCapture={handleCapture}
             onPreviewVideo={(job, output) => setPreviewTarget({ kind: 'video', job, output })}
           />
 
           <PromptConsole
-            estimatedSeconds={estimatedSeconds}
+            estimate={estimate}
             mode={mode}
             prompt={prompt}
             negativePrompt={negativePrompt}
@@ -646,7 +699,11 @@ export default function App() {
             refSize={refSize}
             onRefSizeChange={setRefSize}
             profile={profile}
-            onProfileChange={setProfile}
+            tuning={activeTuning} onTuningChange={setTuning}
+            onProfileChange={next => {
+              if (next !== profile) resetSampler();
+              setProfile(next);
+            }}
             minDuration={minDuration}
             maxDuration={maxDuration}
             startSlot={startSlot}
@@ -658,7 +715,10 @@ export default function App() {
             onNegativePromptChange={setNegativePrompt}
             onDurationChange={setDuration}
             onAspectRatioChange={setAspectRatio}
-            onQualityChange={setQuality}
+            onQualityChange={next => {
+              if (profile === 'quality' && usesAnyFlow(preset, quality) !== usesAnyFlow(preset, next)) resetSampler();
+              setQuality(next);
+            }}
             onCountChange={setCount}
             onMotionStrengthChange={setMotionStrength}
             onSeedTextChange={setSeedText}
@@ -690,11 +750,13 @@ export default function App() {
 
       <PreviewModal
         target={previewTarget}
+        presets={workflows}
+        onUpscale={handleUpscale}
         onNavigate={setPreviewTarget}
         resolveMediaUrl={(u) => api.resolveMediaUrl(u)}
         onClose={() => setPreviewTarget(null)}
         onRemixJob={handleRemixJob}
-        onExtractLastFrame={handleExtractLastFrame}
+        onExtractLastFrame={handleExtractLastFrame} onCapture={handleCapture}
         allowReference={!!guidedPreset}
         onUseAsset={handleUseAsset}
       />

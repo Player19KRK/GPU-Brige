@@ -15,6 +15,7 @@ from .upscale import LABELS, upscale
 from . import media_utils as media
 from .asset_service import safe
 from .workflow_mapper import REQUIRED, SLOTS
+from .h3_guidance import CONTROLS
 
 log = logging.getLogger(__name__)
 
@@ -78,8 +79,9 @@ class Jobs:
         if "generation_profiles" in flow:
             if req.sol_attention and "generation_profile" not in req.model_fields_set:
                 params["generation_profile"] = "fast"
-            params["sol_attention"] = flow["generation_profiles"][params["generation_profile"]]["sol"]
+            params["sol_attention"] = s.mapper.sampling_profile(flow, params["generation_profile"], "720p" if enhance else req.quality)["sol"]
             params["direct_1080"] = req.quality == "1080p" and not enhance
+        s.mapper.check_tuning(flow, params, "720p" if enhance else req.quality)
         return self.enqueue(params, flow, width, height, frames)
 
     @staticmethod
@@ -89,20 +91,38 @@ class Jobs:
             raise HTTPException(422, "当前工作流未启用该超分模型")
         return chosen
 
+    def upscale_source(self, parent, index):
+        if index >= len(parent["outputs"]):
+            raise HTTPException(404, "找不到指定的视频")
+        out = parent["outputs"][index]
+        if parent["quality"] == "1080p":
+            if not out.get("native_url"):
+                raise HTTPException(409, "此作品没有可供超分的原片")
+            filename = out["native_url"].rsplit("/", 1)[-1]
+        else:
+            filename = out["filename"]
+        path = safe(self.s.cfg.output_root, parent["id"] + "/" + filename)
+        if not path.is_file():
+            raise HTTPException(404, "原片已移除")
+        return path
+
     def enlarge(self, req):
         s = self.s
         parent = s.db.get(req.source_job_id)
+        index = req.output_index
+        if parent["status"] != "completed":
+            raise HTTPException(409, "请选择已完成的作品")
+        if parent.get("source_job_id"):
+            if index != 0:
+                raise HTTPException(404, "找不到指定的视频")
+            index = parent["source_index"]
+            parent = s.db.get(parent["source_job_id"])
         flow = s.mapper.select(parent["mode"], parent["workflow_id"])
         model = self.select_upscaler(flow, req.upscale_model)
-        if parent["status"] != "completed" or parent["quality"] == "1080p":
-            raise HTTPException(409, "请选择已完成的 480p 或 720p 作品")
-        if req.output_index >= len(parent["outputs"]):
-            raise HTTPException(404, "找不到指定的视频")
-        out = parent["outputs"][req.output_index]
-        if not safe(s.cfg.output_root, parent["id"] + "/" + out["filename"]).is_file():
-            raise HTTPException(404, "原片已移除")
+        self.upscale_source(parent, index)
+        out = parent["outputs"][index]
         params = CreateJob.model_validate(parent).model_dump()
-        params.update(source_job_id=parent["id"], source_index=req.output_index, seed=out["seed"], count=1,
+        params.update(source_job_id=parent["id"], source_index=index, seed=out["seed"], count=1,
                       quality="1080p", direct_1080=False, upscale_model=model, source="web")
         width, height = s.mapper.matrix["1080p"][parent["aspect_ratio"]]
         return self.enqueue(params, flow, width, height, parent["duration_sec"] * parent["fps"])
@@ -191,16 +211,21 @@ class Jobs:
                 record_h3(s.cfg.data_dir, jid, i, "sampling", dict(
                     sample, generation_profile=values["generation_profile"], sampler=graph["h_pick"]["inputs"]["sampler_name"],
                     schedule=graph["h_sigmas"]["inputs"], vae=graph["h_vae"]["inputs"]["vae_name"],
-                    model=graph["h_unet"]["inputs"]["unet_name"], lora=graph.get("h_pika", {}).get("inputs", {}).get("lora_name"),
-                    sol_attention="sparse" in graph, ref_image_size=job["ref_image_size"],
+                    model=graph["h_unet"]["inputs"]["unet_name"],
+                    lora=next((graph[k]["inputs"]["lora_name"] for k in ("h_pika", "af") if k in graph), None),
+                    lora_strength=(graph["af"]["inputs"]["strength"] if "af" in graph else
+                                   graph["h_pika"]["inputs"]["strength_model"] if "h_pika" in graph else None),
+                    sol_start=graph["sparse"]["inputs"]["start_percent"] if "sparse" in graph else None,
+                    guidance=graph["h_guide"]["class_type"], controls={k: values[k] for k in CONTROLS if k in values},
+                    guide_frames=[v["inputs"]["frame_idx"] for v in graph.values() if v["class_type"] == "MiniMaxH3AddGuide"],
+                    sol_attention="sparse" in graph, ref_image_size=canvas["ref_image_size"],
                     direct_1080=job["direct_1080"], quality=native["quality"]))
             filename = f"{jid}_{i}.mp4"
             dest = directory / filename
             temp = directory / (filename + ".tmp")
             try:
                 if parent:
-                    item = parent["outputs"][job["source_index"]]
-                    source = safe(s.cfg.output_root, parent["id"] + "/" + item["filename"])
+                    source = self.upscale_source(parent, job["source_index"])
                 elif model:
                     source = directory / f"{jid}_{i}_720p.mp4"
                     await asyncio.wait_for(s.comfy.render(graph, temp,

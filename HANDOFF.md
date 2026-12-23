@@ -26,3 +26,7 @@
 - 2026-12-23 App、PromptConsole 和 generationTime 支持提交前实时估时，GalleryCanvas 按 comfy_client 上报的阶段更新进度。保留已有浏览器配对。
 - jobs、upscale、vsr_graph 增加可选 1080p 超分和历史作品放大。配置项 video_upscale 指定本机超分目录及模型，任务新增 upscale_model、source_job_id、source_index，原片链接为 native_url。
 - 公开版默认保留原生直采。按 README 配置独立 8197 服务后启用超分。35 项测试和五种窗口宽度的模拟交互通过，真实出片需在安装对应节点与权重的目标机验收。
+
+- 2026-12-23 App、H3Sampling、AssetSort 和作品区支持运动幅度、采样控制、按参考图估时、队列复用、素材排序、进度条、截帧及从原片重新超分。
+- schemas、database、h3_guidance 和 workflow_mapper 保存 h3_motion 等节点参数。运动幅度默认 0，非零时需安装运动权重。可在 generation_profiles.quality.by_resolution 下启用 720p AnyFlow，前端读取 anyflow_720p。配置见 README。
+- 保留原有配对和默认五项模型。升级时重新构建前端并重启后端。节点与界面测试不包含真实推理，下一步可在备齐可选权重的设备上验证成片。

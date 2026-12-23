@@ -1,4 +1,6 @@
-import { approximateTime } from '../lib/generationTime';
+import { usesAnyFlow } from '../types/studio';
+import { H3Sampling } from './H3Sampling';
+import { approximateTime, type estimateTime } from '../lib/generationTime';
 import { UpscalePicker } from './UpscalePicker';
 import React, { useRef, useState } from 'react';
 import {
@@ -21,16 +23,17 @@ import {
   DurationSec,
   GenerationMode,
   GenerationProfile,
+  H3Tuning,
   QualityTier,
   Upscaler,
   SlotMedia,
   WorkflowPreset,
 } from '../types/studio';
 import { ReferenceModes, type RefControls } from './SheetPreview';
-import { ReferenceStack } from './ReferenceStack';
+import { REFERENCE_DRAG, ReferenceStack } from './ReferenceStack';
 
 interface Props {
-  estimatedSeconds: number | null;
+  estimate: ReturnType<typeof estimateTime>;
   mode: GenerationMode;
   prompt: string;
   negativePrompt: string;
@@ -51,6 +54,8 @@ interface Props {
   onMakePrimary: (index:number) => void;
   refSize: 'match' | 'max';
   onRefSizeChange: (size: 'match' | 'max') => void;
+  tuning: H3Tuning;
+  onTuningChange: (next: H3Tuning) => void;
   profile: GenerationProfile;
   onProfileChange: (value: GenerationProfile) => void;
   minDuration: DurationSec;
@@ -88,12 +93,13 @@ const DropSlot: React.FC<{
   label: string;
   accept: string;
   mini?: boolean;
+  references?: SlotMedia[];
   slotKey: 'start' | 'end' | 'ref';
   media: SlotMedia | null;
   onFile: (file: File) => void;
   onRemote: (media: SlotMedia) => void;
   onClear: () => void;
-}> = ({ label, accept, media, mini, onFile, onRemote, onClear }) => {
+}> = ({ label, accept, media, mini, references, onFile, onRemote, onClear }) => {
   const inputRef = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
 
@@ -102,6 +108,12 @@ const DropSlot: React.FC<{
     e.stopPropagation();
     setOver(false);
 
+    const path = e.dataTransfer.getData(REFERENCE_DRAG);
+    if (path) {
+      const image = references?.find(item => item.path === path && !item.uploading);
+      if (image) onRemote(image);
+      return;
+    }
     const remoteRaw = e.dataTransfer.getData('application/x-comfy-asset');
     if (remoteRaw) {
       try {
@@ -195,7 +207,7 @@ const DropSlot: React.FC<{
 };
 
 export const PromptConsole: React.FC<Props> = ({
-  estimatedSeconds,
+  estimate,
   mode,
   prompt,
   negativePrompt,
@@ -203,7 +215,7 @@ export const PromptConsole: React.FC<Props> = ({
   aspectRatio,
   quality, upscaler, onUpscalerChange,
   count,
-  motionStrength,
+  motionStrength, tuning, onTuningChange,
   seedText,
   workflowId,
   workflows,
@@ -268,7 +280,7 @@ export const PromptConsole: React.FC<Props> = ({
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div data-mode={mode} className="flex items-center gap-2">
             {guides && (['start', 'end'] as const).map(slot =>
-              <DropSlot key={slot} mini label={slot === 'start' ? '首帧' : '尾帧'} accept="image/*" slotKey={slot}
+              <DropSlot key={slot} mini references={references} label={slot === 'start' ? '首帧' : '尾帧'} accept="image/*" slotKey={slot}
                 media={slot === 'start' ? startSlot : endSlot} onFile={f => onDropFileToSlot(f, slot)}
                 onRemote={m => onDropRemoteAssetToSlot(m, slot)} onClear={() => onClearSlot(slot)} />)}
           </div>
@@ -292,7 +304,9 @@ export const PromptConsole: React.FC<Props> = ({
               className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-sans text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
             >
               <SlidersHorizontal className="w-3 h-3" />
-              高级
+              高级{isH3 && (Object.values(tuning).some(v => v != null) || (referenceSlot && refSize === 'max')
+                ? <span className="text-sky-600"> · 自定义</span>
+                : null)}
               {showAdvanced ? (
                 <ChevronDown className="w-3 h-3" />
               ) : (
@@ -337,7 +351,7 @@ export const PromptConsole: React.FC<Props> = ({
             </label>}
 
             <label className="space-y-1">
-              <span className="text-xs text-zinc-500">随机种子</span>
+              <span className="text-xs text-zinc-500">随机种子{isH3 && ' · RandomNoise.noise_seed'}</span>
               <input
                 type="number"
                 value={seedText}
@@ -347,12 +361,11 @@ export const PromptConsole: React.FC<Props> = ({
               />
             </label>
 
-            {isH3 && referenceSlot && (
-              <label className="col-span-2 inline-flex items-center gap-2">
-                <input type="checkbox" checked={refSize === 'max'} onChange={e => onRefSizeChange(e.target.checked ? 'max' : 'match')} />
-                保留参考图细节
-              </label>
-            )}
+            {isH3 && <H3Sampling hasStart={!!startSlot} hasEnd={!!endSlot} referenceCount={references.length}
+              duration={duration} profile={profile} anyFlow={usesAnyFlow(selectedWorkflow, quality)}
+              upscaling={quality === '1080p' && !!selectedWorkflow?.upscale_models?.length} tuning={tuning}
+              onTuningChange={onTuningChange} withReference={!!referenceSlot && !!selectedWorkflow?.supports_image_guides}
+              refSize={refSize} onRefSizeChange={onRefSizeChange} />}
             {!isH3 && <label className="col-span-2 space-y-1">
               <span className="text-xs text-zinc-500">反向提示词</span>
               <input
@@ -525,11 +538,19 @@ export const PromptConsole: React.FC<Props> = ({
           </div>
 
           <div className="ml-auto flex w-full items-center justify-end gap-2 sm:w-auto">
-            {estimatedSeconds !== null && (
-              <output aria-label="预计生成用时" title="按当前参数估算，不含排队时间"
+            {estimate && (
+              <output aria-label="预计生成用时" title={[
+                  guides && referencePlan.outputCount ? '实际提交 ' + referencePlan.outputCount + ' 张参考图' : '',
+                  '单条生成约 ' + approximateTime(estimate.native),
+                  estimate.upscale ? '超分约 ' + approximateTime(estimate.upscale) : '',
+                  count > 1 ? '共 ' + count + ' 条' : '',
+                  guides && referencePlan.outputCount > 4 ? '超过 4 张按已有样本推算' : '',
+                  guides && referencePlan.outputCount && refSize === 'max' ? '高细节模式耗时受原图尺寸影响' : '',
+                  '不含排队时间',
+                ].filter(Boolean).join(' · ')}
                 className="inline-flex items-center gap-1 whitespace-nowrap tabular-nums text-zinc-600 dark:text-zinc-300">
                 <Clock3 className="h-3.5 w-3.5" />
-                {count > 1 ? '整批预计' : '预计'} {approximateTime(estimatedSeconds)}
+                {count > 1 ? '整批预计' : '预计'} {approximateTime(estimate.total)}
               </output>
             )}
             <button

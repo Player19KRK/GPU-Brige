@@ -9,6 +9,7 @@ from PIL import Image
 
 from ..config import BASE
 from .asset_service import safe
+from .h3_guidance import CONTROLS, check_controls, apply_guidance
 
 
 SLOTS = {"reference_image": "reference_image_path", "start_image": "start_frame_path", "end_image": "end_frame_path", "reference_video": "reference_video_path"}
@@ -41,6 +42,34 @@ class Mapper:
                 if vsr:
                     flow["upscale_models"] = vsr["models"]
                     flow["default_upscale"] = vsr["default"]
+
+    @staticmethod
+    def sampling_profile(flow, profile_id, resolution):
+        preset = flow["generation_profiles"][profile_id]
+        return preset.get("by_resolution", {}).get(resolution, preset)
+
+    def check_tuning(self, flow, params, resolution):
+        if "generation_profiles" not in flow:
+            if any(params[k] is not None for k in ("h3_steps", "h3_lora_strength", "h3_sol_start", *CONTROLS)):
+                raise HTTPException(422, "当前工作流不支持 H3 节点参数")
+            return
+        check_controls(params)
+        profile = self.sampling_profile(flow, params["generation_profile"], resolution)
+        base = "base_steps" in profile
+        steps = params["h3_steps"]
+        if steps is not None:
+            if base:
+                if not 12 <= steps <= 32:
+                    raise HTTPException(422, "H3 原版步数范围为 12–32")
+            elif "anyflow_lora" in profile:
+                if not 3 <= steps <= 6:
+                    raise HTTPException(422, "AnyFlow 步数范围为 3–6")
+            else:
+                raise HTTPException(422, "Pika 使用固定的 6 步噪声序列")
+        if base and params["h3_lora_strength"] is not None:
+            raise HTTPException(422, "原版 H3 未加载加速 LoRA")
+        if not profile["sol"] and params["h3_sol_start"] is not None:
+            raise HTTPException(422, "全注意力档位不使用 SOL")
 
     def select(self, mode, workflow_id):
         for flow in self.flows.values():
@@ -94,8 +123,15 @@ class Mapper:
                 if key in ("start_image", "end_image") and self.flows[job["workflow_id"]].get("supports_image_guides"):
                     values[key + "_size"] = await asyncio.to_thread(anchor_size, path)
         if self.flows[job["workflow_id"]].get("frame_formula") == "17n_plus_5":
+            values["quality"] = job["quality"]
             values["generation_profile"] = job.get("generation_profile", "fast" if job["sol_attention"] else "balanced")
             values["ref_image_size"] = job["ref_image_size"]
+            for key in ("h3_steps", "h3_lora_strength", "h3_sol_start", *CONTROLS):
+                if job.get(key) is not None:
+                    values[key] = job[key]
+            if job.get("h3_camera") and not job["start_frame_path"]:
+                values["start_image"] = values["reference_image"]
+                values["start_image_size"] = await asyncio.to_thread(anchor_size, assets.path(job["reference_image_path"]))
             values["extra_images"] = [await self.input_name(assets.path(p), comfy) for p in job["extra_reference_paths"]]
         return values
 
@@ -119,16 +155,32 @@ class Mapper:
             n = values["output_frames"]
             graph["h_ref"]["inputs"]["length"] = h3_frames(n)
             self.align_h3(graph, values)
-            profile = flow["generation_profiles"][values.get("generation_profile", "balanced")]
+            profile = self.sampling_profile(flow, values.get("generation_profile", "balanced"), values.get("quality"))
             guider = graph["h_guide"]["inputs"]
             if "vae" in profile:
                 graph["h_vae"]["inputs"]["vae_name"] = profile["vae"]
-            if "base_steps" in profile:
+            if "anyflow_lora" in profile:
+                del graph["h_pika"]
+                graph["h_unet"]["inputs"]["unet_name"] = profile["unet"]
+                graph["shift"] = {"class_type": "MiniMaxH3SigmaShift", "inputs": {
+                    "model": ["h_unet", 0], "shift_video": 12.0, "shift_audio": 3.0}}
+                graph["af"] = {"class_type": "AnyFlow2LoraLoader", "inputs": {
+                    "model": ["shift", 0], "lora_name": profile["anyflow_lora"], "strength": 1.0}}
+                guider["model"] = ["af", 0]
+                graph["h_pick"]["inputs"]["sampler_name"] = "euler"
+                graph["h_sigmas"] = {"class_type": "AnyFlow2Sigmas", "inputs": {"steps": 4, "mode": "ref2va"}}
+            elif "base_steps" in profile:
                 del graph["h_pika"]
                 guider["model"] = ["h_unet", 0]
                 graph["h_pick"]["inputs"]["sampler_name"] = "res_multistep"
                 graph["h_sigmas"] = {"class_type": "BasicScheduler", "inputs": {
                     "model": ["h_unet", 0], "scheduler": "simple", "steps": profile["base_steps"], "denoise": 1.0}}
+            if values.get("h3_motion"):
+                # Apply the signed H3 condition projection bias after the profile LoRA.
+                graph["motion_dial"] = {"class_type": "LoraLoaderModelOnly", "inputs": {
+                    "model": guider["model"], "lora_name": "h3_motion_lora.safetensors",
+                    "strength_model": values["h3_motion"]}}
+                guider["model"] = ["motion_dial", 0]
             if profile["sol"]:
                 graph["sparse"] = {"class_type": "BlockSparseAttention", "inputs": {
                     "model": guider["model"], "selection": "sol-attn", "selection.tau": 1.0,
@@ -136,6 +188,14 @@ class Mapper:
                     "min_tokens": 12288, "extra_tokens": 256,
                     "sink_conditioning": "exact_kv_and_rows", "verbose": False}}
                 guider["model"] = ["sparse", 0]
+            if "h3_steps" in values:
+                graph["h_sigmas"]["inputs"]["steps"] = values["h3_steps"]
+            if "h3_lora_strength" in values:
+                node, field = ("af", "strength") if "af" in graph else ("h_pika", "strength_model")
+                graph[node]["inputs"][field] = values["h3_lora_strength"]
+            if "h3_sol_start" in values:
+                graph["sparse"]["inputs"]["start_percent"] = values["h3_sol_start"]
+            apply_guidance(graph, values)
             if "audio_trim" in graph:
                 graph["audio_trim"]["inputs"]["duration"] = values["output_frames"] / graph["video"]["inputs"]["fps"]
         return graph

@@ -188,6 +188,9 @@ def test_queue_progress_mp4_and_tail(lab, count):
     res = lab.api.get(out["download_url"], headers={"Range":"bytes=-16"})
     assert res.status_code == 206 and "attachment" in res.headers["content-disposition"]
     assert res.content == lab.video.read_bytes()[-16:]
+    preview = lab.api.get(out["url"], params={"preview": True}).raise_for_status()
+    assert preview.headers["content-type"] == "video/mp4"
+    assert lab.api.get(out["download_url"]).content == lab.video.read_bytes()
     route = f"/api/jobs/{jid}/extract-last-frame"
     def extract(folder):
         return lab.api.post(route, json={"output_index": count-1, "target_folder": folder}).raise_for_status().json()
@@ -195,6 +198,11 @@ def test_queue_progress_mp4_and_tail(lab, count):
         tail, second, third = pool.map(extract, ["tails"] * 3)
     assert tail["path"] == second["path"] == third["path"] == extract("other")["path"]
     assert len(list(lab.assets.rglob(f"frame_{jid}_{count-1}*.png"))) == 1
+    frame = lab.api.post("/api/assets/frame", json={
+        "source": out["url"], "time": 0.25, "target_folder": "captures"}).raise_for_status().json()
+    assert frame["folder"] == "captures" and frame["path"] != tail["path"]
+    with Image.open(lab.assets / frame["path"]) as image:
+        assert image.size == (96, 64) and image.getpixel((0, 0))[0] > 200
     if count > 1:
         other = lab.api.post(route, json={"output_index": 0}).raise_for_status().json()
         assert other["path"] != tail["path"]

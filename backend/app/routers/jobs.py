@@ -1,13 +1,14 @@
 import asyncio
 from typing import Literal
+from pydantic import BaseModel, Field
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 
-from .system import readiness
+from .system import check_ready
 from ..schemas import AssetFile, CreateJob, Extract, UpscaleRequest, VideoJob
 from ..services.asset_service import safe
-from ..services.media_utils import last_frame
+from ..services.media_utils import last_frame, run, TYPES
 
 router = APIRouter(prefix="/api")
 
@@ -22,9 +23,17 @@ async def create(req: UpscaleRequest | CreateJob, request: Request):
 async def submit(req, request, *, retry):
     state = request.app.state
     if any(flow.get("supports_image_guides") for flow in state.mapper.flows.values()):
-        report = await asyncio.to_thread(readiness, request)
+        flow = state.mapper.select(req.mode, req.workflow_id)
+        enhanced = req.quality == "1080p" and flow.get("upscale_models") and not req.direct_1080
+        anyflow = None
+        if req.generation_profile == "quality" and "generation_profiles" in flow:
+            profile = state.mapper.sampling_profile(flow, "quality", "720p" if enhanced else req.quality)
+            if profile.get("anyflow_lora"):
+                anyflow = profile
+        report = await asyncio.to_thread(check_ready, request, motion=bool(req.h3_motion), anyflow=anyflow)
         if not report["ready"]:
-            raise HTTPException(409, "工作流不完整，请打开连接向导检查缺少的模型与节点")
+            missing = report["missing_nodes"] + report["missing_models"]
+            raise HTTPException(409, "工作流缺少节点或模型：" + "、".join(missing))
     return state.jobs.create(req, retry=retry)
 
 
@@ -91,11 +100,65 @@ async def extract(jid: str, req: Extract, request: Request):
     return result
 
 
-@router.get("/outputs/{jid}/{filename}")
-async def output(jid: str, filename: str, request: Request, download: bool = False):
-    s = request.app.state
+class FrameRequest(BaseModel):
+    source: str
+    time: float = Field(ge=0, le=86400, allow_inf_nan=False)
+    target_folder: str = ""
+
+
+def output_file(s, jid, filename):
     target = safe(s.cfg.output_root, jid + "/" + filename)
     job = s.db.get(jid)
     if filename not in {url.rsplit("/", 1)[-1] for o in job["outputs"] for url in (o["url"], o["thumbnail_url"], o.get("native_url")) if url} or not target.is_file():
         raise HTTPException(404, "找不到成品文件")
+    return target
+
+
+@router.post("/assets/frame", response_model=AssetFile)
+async def frame(req: FrameRequest, request: Request):
+    s = request.app.state
+    if req.source.startswith("/api/outputs/"):
+        jid, _, name = req.source.removeprefix("/api/outputs/").partition("/")
+        src = output_file(s, jid, name)
+    else:
+        src = s.assets.path(req.source)
+    if not src.is_file() or TYPES.get(src.suffix.lower()) != "video":
+        raise HTTPException(400, "请选择有效视频")
+    name = f"frame_{src.stem[:64]}_{req.time:.3f}s.png"
+
+    def write(dest):
+        run([s.cfg.ffmpeg_bin, "-nostdin", "-v", "error", "-ss", str(req.time),
+             "-threads", "2", "-i", str(src), "-map", "0:v:0", "-frames:v", "1",
+             "-c:v", "png", "-f", "image2", "-update", "1", str(dest)])
+        if not dest.is_file() or not dest.stat().st_size:
+            raise HTTPException(422, "没有可读取的视频帧，请稍往前定位")
+
+    result = await asyncio.to_thread(s.assets.save, req.target_folder, name, write)
+    s.watcher.changed(result["folder"])
+    return result
+
+
+# 仅鼠标悬停请求小预览，按需生成一份。与原片同目录，删除作品时一并清除。
+_preview_lock = asyncio.Lock()
+
+
+@router.get("/outputs/{jid}/{filename}")
+async def output(jid: str, filename: str, request: Request, download: bool = False, preview: bool = False):
+    s = request.app.state
+    target = output_file(s, jid, filename)
+    if preview and not download and target.suffix.lower() == ".mp4":
+        small = target.with_suffix(".preview.mp4")
+        async with _preview_lock:
+            if not small.exists():
+                temp = small.with_suffix(".tmp")
+                try:
+                    await asyncio.to_thread(run, [s.cfg.ffmpeg_bin, "-nostdin", "-loglevel", "error", "-y",
+                        "-threads", "2", "-i", str(target), "-an", "-vf",
+                        "scale=640:640:force_original_aspect_ratio=decrease:force_divisible_by=2",
+                        "-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-crf", "26",
+                        "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-f", "mp4", str(temp)])
+                    temp.replace(small)
+                finally:
+                    temp.unlink(missing_ok=True)
+        return FileResponse(small)
     return FileResponse(target, filename=filename if download else None)

@@ -233,6 +233,23 @@ export class StudioApiClient {
     await this.request(`/api/jobs/${encodeURIComponent(jobId)}`, { method: 'DELETE' });
   }
 
+  async saveFrame(video: HTMLVideoElement, folder: string) {
+    const url = new URL(video.currentSrc || video.src);
+    const source = url.pathname.includes('/api/outputs/')
+      ? decodeURIComponent(url.pathname.slice(url.pathname.indexOf('/api/outputs/')))
+      : url.searchParams.get('path');
+    if (!source) throw new Error('未找到原视频');
+    // 取浏览器当前已展示的帧，避免向上取整落到下一帧。
+    const fps = Number(video.dataset.fps);
+    const time = fps && Number.isFinite(video.duration)
+      ? Math.min(Math.floor(video.currentTime * fps), Math.round(video.duration * fps) - 1) / fps
+      : video.currentTime;
+    return this.request<AssetFile>('/api/assets/frame', {
+      method: 'POST',
+      body: JSON.stringify({ source, time, target_folder: folder }),
+    });
+  }
+
   async extractLastFrame(jobId: string, outputIndex = 0, targetFolder = ''): Promise<AssetFile> {
     if (this.config.demoMode) return mockBackend.extractLastFrame(jobId, outputIndex, targetFolder);
     return this.request<AssetFile>(`/api/jobs/${encodeURIComponent(jobId)}/extract-last-frame`, {

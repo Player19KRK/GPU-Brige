@@ -1,4 +1,5 @@
 import { LibraryMerge, useGroups } from './LibraryMerge';
+import { AssetSort, orderAssets, savedSort } from './AssetSort';
 import { useMarquee } from './useMarquee';
 import type { StudioApiClient } from '../lib/api';
 import { assetKey, isGroup, groupPrefix } from '../lib/sheets';
@@ -98,12 +99,16 @@ export const AssetSidebar: React.FC<Props> = ({
   const marquee=useMarquee(selectedPaths,setSelectedPaths,setSelectMode);
   const [merge,setMerge]=useState<AssetFile[] | null | 'check'>();
   const [expanded,setExpanded]=useState('');
+  const [sort, setSort] = useState(savedSort);
+  const list = useRef<HTMLDivElement>(null);
+  const ordered = React.useMemo(() => orderAssets(assetData.files, assetData.folders, sort),
+    [assetData.files, assetData.folders, sort]);
   const {index,candidates,problem,remember}=useGroups(assetData.files,api);
   const byId=new Map(assetData.files.map(f=>[assetKey(f),f]));
   const byPath=new Map(assetData.files.map(f=>[f.path,f]));
   const members=(path:string)=>(index.get(path)??[]).flatMap(id=>byId.get(id)??[]);
   const hidden=new Set([...index.values()].flat());
-  const visible=assetData.files.filter(f=>!hidden.has(assetKey(f))).flatMap(f=>
+  const visible=ordered.files.filter(f=>!hidden.has(assetKey(f))).flatMap(f=>
     expanded===f.path ? [f,...members(f.path)] : [f]);
   const selectedImages=selectedPaths.flatMap(path=>{
     const f=byPath.get(path);
@@ -257,24 +262,30 @@ export const AssetSidebar: React.FC<Props> = ({
           />
         </div>
 
-        {/* 搜索框 */}
-        <div className="relative">
-          <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="搜索素材文件名..."
-            className="w-full pl-8 pr-7 py-1.5 text-xs rounded-lg bg-zinc-100/90 dark:bg-zinc-900 border border-transparent focus:border-zinc-300 dark:focus:border-zinc-700 focus:bg-white dark:focus:bg-zinc-950 outline-none transition-all"
-          />
-          {searchQuery && (
-            <button
-              onClick={() => onSearchChange('')}
-              className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-600"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          )}
+        {/* 搜索及排序 */}
+        <div className="flex gap-2">
+          <div className="relative min-w-0 flex-1">
+            <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => onSearchChange(e.target.value)}
+              placeholder="搜索素材文件名..."
+              className="w-full pl-8 pr-7 py-1.5 text-xs rounded-lg bg-zinc-100/90 dark:bg-zinc-900 border border-transparent focus:border-zinc-300 dark:focus:border-zinc-700 focus:bg-white dark:focus:bg-zinc-950 outline-none transition-all"
+            />
+            {searchQuery && (
+              <button
+                onClick={() => onSearchChange('')}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-600"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+          <AssetSort value={sort} onChange={next => {
+            setSort(next);
+            list.current?.scrollTo(0, 0);
+          }} />
         </div>
 
         {/* 类型快筛 */}
@@ -356,11 +367,11 @@ export const AssetSidebar: React.FC<Props> = ({
       </div>
 
       {/* 文件夹与文件网格 */}
-      <div {...marquee.events} className="asset-scroll flex-1 overflow-y-auto p-3 space-y-3 select-none">
+      <div ref={list} {...marquee.events} className="asset-scroll flex-1 overflow-y-auto p-3 space-y-3 select-none">
         {/* 文件夹列表 */}
         {assetData.folders.length > 0 && (
           <div className="space-y-1">
-            {assetData.folders.map((folder) => {
+            {ordered.folders.map((folder) => {
               const checked = selectedPaths.includes(folder.path);
               return (
                 <div
@@ -497,6 +508,7 @@ export const AssetSidebar: React.FC<Props> = ({
                     {asset.media_type === 'video' && (
                       <video
                         src={rawUrl}
+                        preload="none"
                         poster={thumbUrl}
                         muted
                         loop

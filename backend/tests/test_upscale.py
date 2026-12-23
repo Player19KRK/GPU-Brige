@@ -61,6 +61,15 @@ def test_enhancement_and_history(tmp_path):
             assert len(calls) == 2 and s.db.get(child["id"])["status"] == "completed"
             assert s.db.get(child["id"])["upscale_model"] == "seedvr2"
             assert s.db.get(native["id"])["quality"] == "720p"
+            rerun = jobs.enlarge(UpscaleRequest(source_job_id=hd["id"], upscale_model="seedvr2"))
+            jobs.queue.get_nowait()
+            await jobs.run(rerun)
+            again = jobs.enlarge(UpscaleRequest(source_job_id=rerun["id"], upscale_model="relayvsr"))
+            jobs.queue.get_nowait()
+            assert again["source_job_id"] == hd["id"]
+            await jobs.run(again)
+            assert len(calls) == 2
+            assert s.db.get(again["id"])["status"] == "completed"
             await jobs.delete(child["id"])
             assert (tmp_path / native["id"] / (native["id"] + "_0.mp4")).read_bytes() == b"raw"
         await jobs.close()

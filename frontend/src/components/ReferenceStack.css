@@ -84,6 +84,8 @@
 @media (prefers-reduced-motion: reduce) {
   .ref-deck, .ref-deck img, .ref-photo, .ref-add, .ref-remove, .ref-tray { transition: none; animation: none; }
 }
+.ref-deck[draggable=true], .ref-photo[draggable=true] { cursor: grab; }
+.ref-tray[data-dragging=true] { pointer-events: none; visibility: hidden; }
 .ref-tray::before {
   content: "";
   position: absolute;

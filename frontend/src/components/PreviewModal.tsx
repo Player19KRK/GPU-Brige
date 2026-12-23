@@ -1,6 +1,8 @@
 import React, { useEffect } from 'react';
 import { Download, RotateCcw, Scissors, X } from 'lucide-react';
-import { AssetFile, JobOutput, VideoJob } from '../types/studio';
+import { FrameCapture, type CaptureAction } from './FrameCapture';
+import { OutputUpscale, type UpscaleAction } from './UpscalePicker';
+import { AssetFile, JobOutput, VideoJob, WorkflowPreset } from '../types/studio';
 import { ZoomImage } from './ZoomImage';
 import { MODE_LABELS } from '../lib/format';
 
@@ -11,23 +13,27 @@ export type PreviewTarget =
 
 interface Props {
   target: PreviewTarget;
+  presets: WorkflowPreset[];
+  onUpscale: UpscaleAction;
   onNavigate: (target:PreviewTarget)=>void;
   resolveMediaUrl: (url: string) => string;
   onClose: () => void;
   onRemixJob: (job: VideoJob) => void;
+  onCapture: CaptureAction;
   onExtractLastFrame: (jobId: string, outputIndex: number) => void;
   allowReference: boolean;
   onUseAsset: (asset: AssetFile, slot: 'start' | 'end' | 'ref' | 'image') => void;
 }
 
 export const PreviewModal: React.FC<Props> = ({
-  target, onNavigate,
+  target, onNavigate, presets, onUpscale,
   resolveMediaUrl,
   onClose,
   onRemixJob,
-  onExtractLastFrame,
+  onExtractLastFrame, onCapture,
   allowReference, onUseAsset,
 }) => {
+  const player = React.useRef<HTMLVideoElement>(null);
   const images=target?.kind==='asset' && target.asset.media_type==='image' ? target.images : [];
   const position=target?.kind==='asset' ? images.findIndex(m=>m.path===target.asset.path) : -1;
   useEffect(() => {
@@ -79,14 +85,14 @@ export const PreviewModal: React.FC<Props> = ({
         </div>
 
         {/* 媒体展示区 */}
-        <div className="flex-1 bg-zinc-950 flex items-center justify-center min-h-0 max-h-[65vh] overflow-hidden">
+        <div className="flex-auto bg-zinc-950 flex flex-col items-center justify-center min-h-0 max-h-[65dvh] overflow-hidden">
           {target.kind === 'asset' ? (
             target.asset.media_type === 'video' ? (
-              <video
+              <video ref={player} crossOrigin="anonymous" playsInline
                 src={resolveMediaUrl(target.asset.file_url)}
                 controls
                 autoPlay
-                className="max-w-full max-h-[65vh]"
+                className="w-full min-h-0 max-h-[65dvh] object-contain"
               />
             ) : target.asset.media_type === 'audio' ? (
               <audio src={resolveMediaUrl(target.asset.file_url)} controls autoPlay />
@@ -96,13 +102,13 @@ export const PreviewModal: React.FC<Props> = ({
               </div>
             )
           ) : target.output.url ? (
-            <video
+            <video ref={player} data-fps={target.job.fps} crossOrigin="anonymous" playsInline
               src={resolveMediaUrl(target.output.url)}
               poster={resolveMediaUrl(target.output.thumbnail_url)}
               controls
               autoPlay
               loop
-              className="max-w-full max-h-[65vh]"
+              className="w-full min-h-0 max-h-[65dvh] object-contain"
             />
           ) : (
             <img
@@ -120,7 +126,8 @@ export const PreviewModal: React.FC<Props> = ({
               <p className="text-xs text-zinc-600 dark:text-zinc-300 line-clamp-2 flex-1">
                 {target.job.prompt}
               </p>
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2 max-w-full">
+                {target.output.url && <FrameCapture player={player} filename={target.output.filename} onCapture={onCapture} />}
                 <button
                   onClick={() => {
                     onRemixJob(target.job);
@@ -141,6 +148,7 @@ export const PreviewModal: React.FC<Props> = ({
                   <Scissors className="w-3.5 h-3.5 text-sky-500" />
                   截尾帧接力
                 </button>
+                <OutputUpscale job={target.job} output={target.output} presets={presets} onUpscale={onUpscale} />
                 {target.output.url && (
                   <a
                     href={resolveMediaUrl(target.output.download_url || target.output.url)}
@@ -156,7 +164,9 @@ export const PreviewModal: React.FC<Props> = ({
           ) : (
             <>
               <span className="text-xs text-zinc-500">{target.asset.media_type==='image' ? '滚轮缩放 · 按住左键拖动 · 双击复位' : '可将此远端素材直接填入生成槽位'}</span>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {target.asset.media_type === 'video' &&
+                  <FrameCapture player={player} filename={target.asset.name} onCapture={onCapture} />}
                 {target.asset.media_type === 'image' && (
                   <>
                     {allowReference && <button className="text-xs font-medium" onClick={()=>{

@@ -40,6 +40,9 @@ class Database:
         for key, spec in (("reference_image_path", "TEXT"), ("ref_image_size", "TEXT DEFAULT 'match'"),
                           ("extra_reference_paths", "TEXT DEFAULT '[]'"), ("direct_1080", "INTEGER DEFAULT 0"),
                           ("sol_attention", "INTEGER DEFAULT 0"), ("generation_profile", "TEXT"),
+                          ("h3_motion", "REAL"), ("h3_cfg", "REAL"), ("h3_ref_weight", "REAL"), ("h3_camera", "TEXT"),
+                          ("h3_travel", "INTEGER"), ("h3_hold", "INTEGER"), ("h3_arrival", "INTEGER"),
+                          ("h3_steps", "INTEGER"), ("h3_lora_strength", "REAL"), ("h3_sol_start", "REAL"),
                           ("upscale_model", "TEXT"), ("source_job_id", "TEXT"), ("source_index", "INTEGER")):
             if key not in columns:
                 self.conn.execute(f"ALTER TABLE jobs ADD COLUMN {key} {spec}")

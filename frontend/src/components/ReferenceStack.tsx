@@ -4,6 +4,13 @@ import { ImagePlus, Plus, X } from 'lucide-react';
 import type { SlotMedia } from '../types/studio';
 import './ReferenceStack.css';
 
+export const REFERENCE_DRAG = 'application/x-comfy-reference';
+
+function dragReference(event: React.DragEvent, image: SlotMedia) {
+  event.dataTransfer.effectAllowed = 'copy';
+  event.dataTransfer.setData(REFERENCE_DRAG, image.path);
+}
+
 export const MAX_REFERENCES = 9;
 
 interface Props {
@@ -20,7 +27,9 @@ export function ReferenceStack({ images, onAdd, onRemove, onMakePrimary }: Props
   const tray = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [over, setOver] = useState(false);
+  const [dragging, setDragging] = useState(false);
   const count = images.length;
+  const single = count === 1 && !images[0].uploading;
   const pending = images.filter(image => image.uploading).length;
   const pick = () => input.current?.click();
 
@@ -106,7 +115,9 @@ export function ReferenceStack({ images, onAdd, onRemove, onMakePrimary }: Props
       <input ref={input} type="file" multiple accept=".jpg,.jpeg,.png,.webp,.gif,.bmp" hidden
         onChange={e => { if (e.target.files?.length) onAdd(Array.from(e.target.files)); e.target.value = ''; }} />
       <button type="button" ref={trigger} aria-label="参考图" aria-expanded={open}
-        title={count ? `点击${open ? '收起' : '展开'}参考图（${count}/${MAX_REFERENCES}）` : `选择或拖入参考图，最多 ${MAX_REFERENCES} 张`}
+        draggable={single}
+        onDragStart={e => single && dragReference(e, images[0])}
+        title={single ? '拖入首帧或尾帧，点击查看参考图' : count ? `点击${open ? '收起' : '展开'}参考图（${count}/${MAX_REFERENCES}）` : `选择或拖入参考图，最多 ${MAX_REFERENCES} 张`}
         className="ref-deck" onClick={() => count ? setOpen(!open) : pick()}>
         {count ? <>
           {images.slice(0, 3).map((image, i) => (
@@ -122,10 +133,13 @@ export function ReferenceStack({ images, onAdd, onRemove, onMakePrimary }: Props
       {count > 0 && count < MAX_REFERENCES &&
         <button type="button" className="ref-add" aria-label="添加参考图" title="添加参考图" onClick={pick}><Plus size={15} /></button>}
       {open && count > 0 && createPortal(
-        <div className="ref-tray" ref={tray} role="group" aria-label="已选参考图">
+        <div className="ref-tray" ref={tray} data-dragging={dragging} role="group" aria-label="已选参考图">
           {images.map((image, i) => (
-            <div className="ref-float" key={i} title={image.name}>
-              <div className="ref-photo">
+            <div className="ref-float" key={i} title={image.uploading ? image.name : image.name + ' · 可拖入首帧或尾帧'}>
+              <div className="ref-photo" draggable={!image.uploading}
+                onDragStart={e => dragReference(e, image)}
+                onDrag={() => setDragging(true)}
+                onDragEnd={() => setDragging(false)}>
                 <img src={image.previewUrl} alt={image.name} draggable={false} />
                 {onMakePrimary && i>0 && <button type="button" className="make-primary"
                   aria-label={`将参考图 ${i+1} 设为主图`} onClick={()=>onMakePrimary(i)}>设为主图</button>}

@@ -32,6 +32,16 @@ class CreateJob(Prompt):
     upscale_model: UpscaleModel | None = None
     negative_prompt: str = ""
     duration_sec: int = Field(ge=3, le=15, strict=True)
+    h3_motion: float | None = Field(default=None, strict=True, ge=-3.2, le=3.2)
+    h3_cfg: float | None = Field(default=None, strict=True, ge=0.9, le=1.4)
+    h3_ref_weight: float | None = Field(default=None, strict=True, ge=0.5, le=1.5)
+    h3_camera: Literal["lock", "push", "pull", "left", "right", "up", "down"] | None = None
+    h3_travel: int | None = Field(default=None, strict=True, ge=5, le=25)
+    h3_hold: int | None = Field(default=None, strict=True, ge=0, le=40)
+    h3_arrival: int | None = Field(default=None, strict=True, ge=60, le=100)
+    h3_steps: int | None = Field(default=None, strict=True, ge=3, le=32)
+    h3_lora_strength: float | None = Field(default=None, strict=True, ge=0.8, le=1.2)
+    h3_sol_start: float | None = Field(default=None, strict=True, ge=0, le=0.75)
     ref_image_size: Literal["match", "max"] = "match"
     extra_reference_paths: list[str] = Field(default_factory=list, max_length=8)
     generation_profile: Literal["fast", "balanced", "quality"] = "balanced"
@@ -68,6 +78,7 @@ class GenerationProfile(BaseModel):
 
 
 class WorkflowPreset(BaseModel):
+    anyflow_720p: bool = False
     upscale_models: list[UpscaleModel] | None = None
     default_upscale: UpscaleModel | None = None
     generation_profiles: dict[str, GenerationProfile] | None = None

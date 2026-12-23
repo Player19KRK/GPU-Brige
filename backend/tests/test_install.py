@@ -56,6 +56,10 @@ def test_h3_missing_models_and_nodes(lab):
     assert not report["ready"]
     assert report["nodes"] == 23 and len(report["missing_models"]) == 5
     assert {"MiniMaxH3AddGuide", "BasicScheduler", "BlockSparseAttention"} <= set(report["missing_nodes"])
+    extra = inspect_workflows(cfg, motion=True, anyflow={"unet": "h3.safetensors", "anyflow_lora": "af.pt"})
+    assert {"MiniMaxH3SigmaShift", "AnyFlow2LoraLoader", "AnyFlow2Sigmas"} <= set(extra["missing_nodes"])
+    assert extra["models"] == report["models"] + 3
+    assert any("h3_motion_lora.safetensors" in name for name in extra["missing_models"])
     assert bridge.discover_comfy(int(lab.comfy.rsplit(":", 1)[1])) == lab.comfy
 
 

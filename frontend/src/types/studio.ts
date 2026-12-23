@@ -32,6 +32,7 @@ export interface WorkflowPreset {
   fps: number;
   supports_image_guides?: boolean;
   duration_limits?: Record<QualityTier, DurationSec>;
+  anyflow_720p?: boolean;
   generation_profiles?: Record<GenerationProfile, { label: string; description: string }>;
   resolution_matrix?: Record<QualityTier, Record<AspectRatio, [number, number]>>;
   is_default: boolean;
@@ -91,7 +92,25 @@ export interface JobOutput {
   seed: number;
 }
 
-export interface VideoJob {
+export type H3Camera = 'lock' | 'push' | 'pull' | 'left' | 'right' | 'up' | 'down';
+export interface H3Tuning {
+  h3_cfg?: number | null;
+  h3_ref_weight?: number | null;
+  h3_camera?: H3Camera | null;
+  h3_travel?: number | null;
+  h3_hold?: number | null;
+  h3_arrival?: number | null;
+  h3_steps?: number | null;
+  h3_motion?: number | null;
+  h3_lora_strength?: number | null;
+  h3_sol_start?: number | null;
+}
+
+export function usesAnyFlow(preset: WorkflowPreset | undefined, quality: QualityTier) {
+  return !!preset?.anyflow_720p && (quality === '720p' || (quality === '1080p' && !!preset.upscale_models?.length));
+}
+
+export interface VideoJob extends H3Tuning {
   source_job_id?: string | null;
   id: string;
   mode: GenerationMode;
@@ -130,7 +149,7 @@ export interface VideoJob {
   completed_at: string | null;
 }
 
-export interface CreateJobRequest {
+export interface CreateJobRequest extends H3Tuning {
   mode: GenerationMode;
   prompt: string;
   negative_prompt?: string;
