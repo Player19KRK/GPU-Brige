@@ -19,8 +19,15 @@ async def status(request: Request):
 
 @router.get("/workflows", response_model=dict[str, list[WorkflowPreset]], response_model_exclude_unset=True)
 async def workflows(request: Request):
-    keys = ("id", "name", "mode", "description", "fps", "is_default", "supports_image_guides", "duration_limits", "resolution_matrix", "generation_profiles")
-    return {"workflows": [{k: flow[k] for k in keys if k in flow} for flow in request.app.state.mapper.flows.values()]}
+    keys = ("id", "name", "mode", "description", "fps", "is_default", "supports_image_guides", "duration_limits", "resolution_matrix", "generation_profiles", "upscale_models", "default_upscale")
+    presets = []
+    for flow in request.app.state.mapper.flows.values():
+        preset = {k: flow[k] for k in keys if k in flow}
+        if flow.get("upscale_models"):
+            limits = flow["duration_limits"]
+            preset["duration_limits"] = dict(limits, **{"1080p": limits["720p"]})
+        presets.append(preset)
+    return {"workflows": presets}
 
 
 

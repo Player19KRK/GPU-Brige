@@ -116,7 +116,7 @@ export function ReferenceStack({ images, onAdd, onRemove, onMakePrimary }: Props
             {pending ? `↑ ${count - pending}/${count}` : `${count}/${MAX_REFERENCES}`}
           </span>
         </> : <span className="flex flex-col gap-1 items-center text-zinc-500 dark:text-zinc-400 text-[11px]">
-          <ImagePlus size={18} strokeWidth={1.65} />参考图 · 最多 {MAX_REFERENCES} 张
+          <ImagePlus size={18} strokeWidth={1.65} />参考图
         </span>}
       </button>
       {count > 0 && count < MAX_REFERENCES &&

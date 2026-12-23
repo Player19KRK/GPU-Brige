@@ -19,7 +19,17 @@ class EnhancePrompt(Prompt):
     last_frame: bool = False
 
 
+UpscaleModel = Literal["relayvsr", "seedvr2", "recavsr", "flashvsr"]
+
+
+class UpscaleRequest(BaseModel):
+    source_job_id: str = Field(min_length=1)
+    output_index: int = Field(default=0, ge=0)
+    upscale_model: UpscaleModel | None = None
+
+
 class CreateJob(Prompt):
+    upscale_model: UpscaleModel | None = None
     negative_prompt: str = ""
     duration_sec: int = Field(ge=3, le=15, strict=True)
     ref_image_size: Literal["match", "max"] = "match"
@@ -58,6 +68,8 @@ class GenerationProfile(BaseModel):
 
 
 class WorkflowPreset(BaseModel):
+    upscale_models: list[UpscaleModel] | None = None
+    default_upscale: UpscaleModel | None = None
     generation_profiles: dict[str, GenerationProfile] | None = None
     id: str
     name: str
@@ -120,6 +132,7 @@ class Extract(BaseModel):
 
 
 class Output(BaseModel):
+    native_url: str | None = None
     frames: int | None = None
     audio_duration_sec: float | None = None
     sample_width: int | None = None
@@ -139,6 +152,8 @@ class Output(BaseModel):
 
 
 class VideoJob(CreateJob):
+    source_job_id: str | None = None
+    source_index: int | None = None
     id: str
     workflow_id: str
     width: int

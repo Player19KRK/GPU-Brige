@@ -4,6 +4,7 @@ export type MediaFilter = 'all' | MediaType;
 export type DurationSec = 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15;
 export type AspectRatio = '16:9' | '9:16' | '1:1' | '4:3';
 export type GenerationProfile = 'fast' | 'balanced' | 'quality';
+export type Upscaler = 'relayvsr' | 'seedvr2' | 'recavsr' | 'flashvsr';
 export type QualityTier = '480p' | '720p' | '1080p';
 export type BatchCount = 1 | 2 | 4;
 export type JobSource = 'web' | 'codex' | 'workbuddy' | 'api';
@@ -22,6 +23,8 @@ export interface SystemStatus {
 }
 
 export interface WorkflowPreset {
+  upscale_models?: Upscaler[];
+  default_upscale?: Upscaler;
   id: string;
   name: string;
   mode: GenerationMode;
@@ -69,6 +72,7 @@ export interface AssetListResponse {
 }
 
 export interface JobOutput {
+  native_url?: string;
   frames?: number;
   audio_duration_sec?: number;
   sample_width?: number;
@@ -88,6 +92,7 @@ export interface JobOutput {
 }
 
 export interface VideoJob {
+  source_job_id?: string | null;
   id: string;
   mode: GenerationMode;
   workflow_id: string;
@@ -107,6 +112,7 @@ export interface VideoJob {
   ref_image_size?: 'match' | 'max';
   extra_reference_paths?: string[];
   generation_profile?: GenerationProfile;
+  upscale_model?: Upscaler | null;
   direct_1080?: boolean;
   sol_attention?: boolean;
   start_frame_path: string | null;
@@ -136,6 +142,7 @@ export interface CreateJobRequest {
   ref_image_size?: 'match' | 'max';
   extra_reference_paths?: string[];
   generation_profile?: GenerationProfile;
+  upscale_model?: Upscaler | null;
   direct_1080?: boolean;
   sol_attention?: boolean;
   start_frame_path?: string | null;

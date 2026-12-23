@@ -1,6 +1,9 @@
+import { approximateTime } from '../lib/generationTime';
+import { UpscalePicker } from './UpscalePicker';
 import React, { useRef, useState } from 'react';
 import {
   ChevronDown,
+  Clock3,
   ChevronUp,
   Film,
   ImagePlus,
@@ -8,7 +11,6 @@ import {
   Loader2,
   Send,
   SlidersHorizontal,
-  Sparkles,
   Upload,
   Wand2,
   X,
@@ -20,20 +22,23 @@ import {
   GenerationMode,
   GenerationProfile,
   QualityTier,
+  Upscaler,
   SlotMedia,
   WorkflowPreset,
 } from '../types/studio';
 import { ReferenceModes, type RefControls } from './SheetPreview';
 import { ReferenceStack } from './ReferenceStack';
-import { getResolutionPreview } from '../lib/format';
 
 interface Props {
+  estimatedSeconds: number | null;
   mode: GenerationMode;
   prompt: string;
   negativePrompt: string;
   duration: DurationSec;
   aspectRatio: AspectRatio;
   quality: QualityTier;
+  upscaler?: Upscaler;
+  onUpscalerChange: (id: Upscaler) => void;
   count: BatchCount;
   motionStrength: number;
   seedText: string;
@@ -152,7 +157,7 @@ const DropSlot: React.FC<{
           )}
 
           {media.uploading && (
-            <div className="absolute inset-0 bg-black/60 flex flex-col items-center justify-center text-white text-[10px] gap-1">
+            <div className="absolute inset-0 bg-black/60 flex flex-col items-center justify-center text-white text-xs gap-1">
               <Upload className="w-3.5 h-3.5 animate-bounce" />
               <span>上传 {media.progress ?? 0}%</span>
             </div>
@@ -180,7 +185,7 @@ const DropSlot: React.FC<{
           ) : (
             <ImagePlus className="w-4 h-4" />
           )}
-          <span className="text-[10px] font-medium leading-tight text-zinc-500 dark:text-zinc-400">
+          <span className="text-xs font-medium leading-tight text-zinc-500 dark:text-zinc-400">
             {label}
           </span>
         </div>
@@ -190,12 +195,13 @@ const DropSlot: React.FC<{
 };
 
 export const PromptConsole: React.FC<Props> = ({
+  estimatedSeconds,
   mode,
   prompt,
   negativePrompt,
   duration,
   aspectRatio,
-  quality,
+  quality, upscaler, onUpscalerChange,
   count,
   motionStrength,
   seedText,
@@ -230,13 +236,7 @@ export const PromptConsole: React.FC<Props> = ({
     : !!selectedWorkflow?.supports_image_guides;
   const isH3 = selectedWorkflow?.id === 'h3_t2v' || selectedWorkflow?.id === 'h3_i2v';
   const grain = /(?<!no )(?<!without )\bfilm grain\b|(?<!无)(?<!不要)胶片颗粒感?/i;
-  const matrix = selectedWorkflow?.resolution_matrix;
-  const resPreview = getResolutionPreview(quality, aspectRatio, duration, selectedWorkflow?.fps, matrix);
   const profiles = selectedWorkflow?.generation_profiles;
-  const active = [resPreview.width, resPreview.height];
-  const canvas = active.map(n => Math.ceil(n / 32) * 32).join('×');
-  const sampleFrames = Math.ceil((duration * 24 - 5) / 17) * 17 + 5;
-
   const referenceSlot = references[0];
   const canSubmit =
     !submitting && !!selectedWorkflow && duration >= minDuration && duration <= maxDuration &&
@@ -262,9 +262,9 @@ export const PromptConsole: React.FC<Props> = ({
             : '';
 
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-4 pb-4 pt-8 bg-gradient-to-t from-zinc-50 via-zinc-50/90 to-transparent dark:from-zinc-950 dark:via-zinc-950/90">
-      <div data-prompt-console className="pointer-events-auto max-h-[85dvh] overflow-y-auto max-w-4xl mx-auto rounded-2xl bg-white/95 dark:bg-zinc-900/95 backdrop-blur-xl shadow-console dark:shadow-console-dark border border-zinc-200/90 dark:border-zinc-800 p-3.5 space-y-3">
-        {/* 顶行：自动识别输入 + 实时分辨率安全预览 */}
+    <div className="relative z-20 shrink-0 px-3 pt-2 pb-3 sm:px-4">
+      <div data-prompt-console className="max-h-[min(70dvh,34rem)] overflow-y-auto max-w-5xl mx-auto rounded-2xl bg-white dark:bg-zinc-900 shadow-sm border border-zinc-200/90 dark:border-zinc-800 p-3 space-y-2.5">
+        {/* 顶行：首尾帧与高级选项 */}
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div data-mode={mode} className="flex items-center gap-2">
             {guides && (['start', 'end'] as const).map(slot =>
@@ -273,10 +273,10 @@ export const PromptConsole: React.FC<Props> = ({
                 onRemote={m => onDropRemoteAssetToSlot(m, slot)} onClear={() => onClearSlot(slot)} />)}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 text-[11px] text-zinc-500 font-mono">
-            {isH3 && <button type="button" className="font-sans text-sky-700 dark:text-sky-300 disabled:opacity-50"
+          <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-500">
+            {isH3 && <button type="button" className="hover:text-zinc-900 dark:hover:text-white disabled:opacity-50"
               disabled={enhancing || !prompt.trim() || /integrated_multimodal_description:|subject_definitions:/.test(prompt)}
-              title="按素材整理为 H3 模板，保留原文，默认自然环境声、无配乐。请核对后生成。"
+              title="按素材整理提示词"
               onClick={() => onEnhancePrompt(true)}>H3 模板</button>}
             {isH3 && grain.test(prompt) && (
               <button type="button" className="font-sans text-amber-700 dark:text-amber-300 underline"
@@ -286,9 +286,6 @@ export const PromptConsole: React.FC<Props> = ({
                 胶片颗粒改为低噪点
               </button>
             )}
-            <span>
-              {isH3 && <>{canvas} · {sampleFrames} 帧 → </>}输出 {resPreview.width}×{resPreview.height} · {selectedWorkflow?.fps ?? 16} fps
-            </span>
             <button
               type="button"
               onClick={() => setShowAdvanced((v) => !v)}
@@ -307,15 +304,15 @@ export const PromptConsole: React.FC<Props> = ({
 
         {/* 折叠高级选项 */}
         {showAdvanced && (
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 p-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950/70 border border-zinc-200/70 dark:border-zinc-800 text-xs">
-            <label className="space-y-1">
-              <span className="text-[11px] text-zinc-500">ComfyUI 工作流模板</span>
+          <div className="grid grid-cols-2 gap-3 text-xs">
+            <label className="min-w-0 space-y-1">
+              <span className="text-xs text-zinc-500">工作流</span>
               <select
                 value={workflowId}
                 onChange={(e) => onWorkflowIdChange(e.target.value)}
                 className="w-full px-2 py-1.5 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 outline-none"
               >
-                <option value="">自动选用默认模板</option>
+                <option value="">自动</option>
                 {modeWorkflows.map((w) => (
                   <option key={w.id} value={w.id}>
                     {w.name}
@@ -324,16 +321,8 @@ export const PromptConsole: React.FC<Props> = ({
               </select>
             </label>
 
-            {isH3 ? (
-              <div className="space-y-1 text-zinc-500">
-                {referenceSlot && <label className="block">
-                  <input type="checkbox" checked={refSize === 'max'} onChange={e => onRefSizeChange(e.target.checked ? 'max' : 'match')} />
-                  保留参考细节（max，短边上限 2048，较慢）
-                </label>}
-                <p>{referenceSlot ? '按提交后的图号引用 <Picture 1> 等。默认 match 限制每张图的像素面积。' : '首尾帧等比适配，比例不同会镜像补边。H3 只使用正向提示。'}</p>
-              </div>
-            ) : <label className="space-y-1">
-              <div className="flex justify-between text-[11px] text-zinc-500">
+            {!isH3 && <label className="space-y-1">
+              <div className="flex justify-between text-xs text-zinc-500">
                 <span>运动幅度 / 重绘强度</span>
                 <span className="font-mono">{motionStrength} / 10</span>
               </div>
@@ -348,7 +337,7 @@ export const PromptConsole: React.FC<Props> = ({
             </label>}
 
             <label className="space-y-1">
-              <span className="text-[11px] text-zinc-500">随机种子 Seed（留空随机）</span>
+              <span className="text-xs text-zinc-500">随机种子</span>
               <input
                 type="number"
                 value={seedText}
@@ -358,13 +347,14 @@ export const PromptConsole: React.FC<Props> = ({
               />
             </label>
 
-            {isH3 && <div className="sm:col-span-3 text-[11px] leading-5 text-zinc-500">
-              {referenceSlot ? '用 <Subject 1> 说明取自哪张图。详细描述通常写 350–500 个英文单词。' :
-                startSlot && endSlot ? '写清从首帧到尾帧连续发生的变化。' : endSlot ? '按时间线收束到尾帧。' : startSlot ? '从首帧构图和主体开始写。' : '用英文说明风格、构图、动作与运镜方向、幅度和速度。'}
-              {' 首镜 [Shot 1]，切镜如 [Shot 2] At 00:03.500。对白如 (S1) says: <d>[Chinese] 茶泡好了。</d>。'}
-            </div>}
-            {!isH3 && <label className="sm:col-span-3 space-y-1">
-              <span className="text-[11px] text-zinc-500">反向提示词（可选）</span>
+            {isH3 && referenceSlot && (
+              <label className="col-span-2 inline-flex items-center gap-2">
+                <input type="checkbox" checked={refSize === 'max'} onChange={e => onRefSizeChange(e.target.checked ? 'max' : 'match')} />
+                保留参考图细节
+              </label>
+            )}
+            {!isH3 && <label className="col-span-2 space-y-1">
+              <span className="text-xs text-zinc-500">反向提示词</span>
               <input
                 type="text"
                 value={negativePrompt}
@@ -429,18 +419,14 @@ export const PromptConsole: React.FC<Props> = ({
                   onSubmit();
                 }
               }}
-              placeholder={
-                mode === 't2v'
-                  ? '用大白话描述想生成的画面与镜头运动...（Ctrl+Enter 快速生成）'
-                  : '描述希望画面怎么动、镜头怎么推拉、光影怎么变化...（Ctrl+V 可直接贴图）'
-              }
+              placeholder={mode === 't2v' ? '描述画面和镜头运动' : '描述画面如何变化'}
               className="w-full h-full min-h-[74px] resize-none px-3.5 py-2.5 pr-3 pb-8 sm:pr-24 sm:pb-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950/80 border border-zinc-200 dark:border-zinc-800 focus:border-zinc-400 dark:focus:border-zinc-600 outline-none text-sm leading-relaxed"
             />
             <button
               type="button"
               disabled={enhancing || !prompt.trim()}
               onClick={() => onEnhancePrompt()}
-              className="absolute right-2 bottom-2 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:border-zinc-400 dark:hover:border-zinc-500 disabled:opacity-40 transition-all shadow-sm"
+              className="absolute right-2 bottom-2 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:border-zinc-400 dark:hover:border-zinc-500 disabled:opacity-40 transition-all shadow-sm"
               title="让 AI 把大白话润色为专业镜头提示词"
             >
               {enhancing ? (
@@ -457,33 +443,27 @@ export const PromptConsole: React.FC<Props> = ({
           <ReferenceModes controls={referencePlan} disabled={submitting || references.some(item=>item.uploading)} />
         )}
 
-        {profiles && (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          {profiles && (
             <div role="group" aria-label="生成档位" className="inline-flex rounded-lg bg-zinc-100 p-0.5 dark:bg-zinc-800">
               {(['fast', 'balanced', 'quality'] as const).map(id => (
                 <button type="button" key={id} aria-pressed={profile === id} onClick={() => onProfileChange(id)}
-                  className={`rounded-md px-3 py-1.5 text-xs transition-colors ${profile === id
+                  className={`rounded-md px-2 py-1.5 text-xs transition-colors ${profile === id
                     ? 'bg-zinc-900 font-medium text-white shadow-sm dark:bg-white dark:text-zinc-950'
                     : 'text-zinc-600 hover:bg-zinc-200 dark:text-zinc-300 dark:hover:bg-zinc-700'}`}>
                   {profiles[id].label}
                 </button>
               ))}
             </div>
-            <span aria-live="polite" className="text-[11px] text-zinc-500 dark:text-zinc-400">
-              {profiles[profile].description}{quality === '1080p' && ' · 实验直采，最长 ' + maxDuration + ' 秒'}
-            </span>
-          </div>
-        )}
+          )}
+          <label className="inline-flex items-center gap-2 text-xs">
+            时长<input aria-label="视频时长" type="range" min={minDuration} max={maxDuration} step={1} value={duration}
+              aria-valuetext={duration + ' 秒'} onChange={e => onDurationChange(Number(e.target.value) as DurationSec)}
+              className="w-20 accent-zinc-800 dark:accent-zinc-200" />
+            <output className="min-w-6 tabular-nums">{duration} 秒</output>
+          </label>
 
-        <div className="flex items-center justify-between gap-2 flex-wrap pt-0.5">
-          <div className="flex items-center gap-2 flex-wrap text-xs">
-            <label className="inline-flex items-center gap-2 text-xs">
-              时长<input aria-label="视频时长" type="range" min={minDuration} max={maxDuration} step={1} value={duration}
-                aria-valuetext={duration + ' 秒'} onChange={e => onDurationChange(Number(e.target.value) as DurationSec)}
-                className="w-20 accent-zinc-800 dark:accent-zinc-200" />
-              <output className="min-w-6 tabular-nums">{duration} 秒</output>
-            </label>
-
+          <div className="flex flex-wrap items-center gap-2">
             {/* 比例 */}
             <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-zinc-100 dark:bg-zinc-800/80">
               {RATIOS.map((r) => (
@@ -491,7 +471,7 @@ export const PromptConsole: React.FC<Props> = ({
                   key={r}
                   type="button"
                   onClick={() => onAspectRatioChange(r)}
-                  className={`px-2 py-1 rounded-md font-mono text-[11px] transition-all ${
+                  className={`px-1.5 sm:px-2 py-1 rounded-md tabular-nums text-xs transition-all ${
                     aspectRatio === r
                       ? 'bg-white dark:bg-zinc-950 text-zinc-900 dark:text-white font-semibold shadow-sm'
                       : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
@@ -504,12 +484,15 @@ export const PromptConsole: React.FC<Props> = ({
 
             {/* 画质 */}
             <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-zinc-100 dark:bg-zinc-800/80">
-              {QUALITIES.map((q) => (
+              {QUALITIES.map((q) => q.id === '1080p' && selectedWorkflow?.upscale_models?.length ? (
+                <UpscalePicker key={q.id} preset={selectedWorkflow} selected={quality === q.id}
+                  value={upscaler} onPick={onUpscalerChange} onActivate={() => onQualityChange(q.id)} />
+              ) : (
                 <button
                   key={q.id}
                   type="button"
                   onClick={() => onQualityChange(q.id)}
-                  className={`px-2 py-1 rounded-md text-[11px] transition-all ${
+                  className={`px-1.5 sm:px-2 py-1 rounded-md text-xs transition-all ${
                     quality === q.id
                       ? 'bg-white dark:bg-zinc-950 text-zinc-900 dark:text-white font-semibold shadow-sm'
                       : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
@@ -520,46 +503,55 @@ export const PromptConsole: React.FC<Props> = ({
               ))}
             </div>
 
-            {/* 数量 */}
-            <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-zinc-100 dark:bg-zinc-800/80">
-              {COUNTS.map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => onCountChange(c)}
-                  className={`px-2 py-1 rounded-md font-mono text-[11px] transition-all ${
-                    count === c
-                      ? 'bg-white dark:bg-zinc-950 text-zinc-900 dark:text-white font-semibold shadow-sm'
-                      : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
-                  }`}
-                  title={`生成 ${c} 条`}
-                >
-                  ×{c}
-                </button>
-              ))}
-            </div>
           </div>
 
-          <button
-            type="button"
-            disabled={!canSubmit}
-            onClick={onSubmit}
-            title={missingHint || '提交至大电脑 ComfyUI 生成 (Ctrl+Enter)'}
-            className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl text-xs font-semibold bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-200 disabled:opacity-40 disabled:cursor-not-allowed transition-all shadow-sm"
-          >
-            {submitting ? (
-              <>
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                提交中...
-              </>
-            ) : (
-              <>
-                <Sparkles className="w-3.5 h-3.5" />
-                立即生成
-                <Send className="w-3 h-3 ml-0.5" />
-              </>
+          {/* 数量 */}
+          <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-zinc-100 dark:bg-zinc-800/80">
+            {COUNTS.map((c) => (
+              <button
+                key={c}
+                type="button"
+                onClick={() => onCountChange(c)}
+                className={`px-1.5 sm:px-2 py-1 rounded-md tabular-nums text-xs transition-all ${
+                  count === c
+                    ? 'bg-white dark:bg-zinc-950 text-zinc-900 dark:text-white font-semibold shadow-sm'
+                    : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
+                }`}
+                title={`生成 ${c} 条`}
+              >
+                ×{c}
+              </button>
+            ))}
+          </div>
+
+          <div className="ml-auto flex w-full items-center justify-end gap-2 sm:w-auto">
+            {estimatedSeconds !== null && (
+              <output aria-label="预计生成用时" title="按当前参数估算，不含排队时间"
+                className="inline-flex items-center gap-1 whitespace-nowrap tabular-nums text-zinc-600 dark:text-zinc-300">
+                <Clock3 className="h-3.5 w-3.5" />
+                {count > 1 ? '整批预计' : '预计'} {approximateTime(estimatedSeconds)}
+              </output>
             )}
-          </button>
+            <button
+              type="button"
+              disabled={!canSubmit}
+              onClick={onSubmit}
+              title={missingHint || '生成视频 (Ctrl+Enter)'}
+              className="inline-flex flex-1 sm:flex-none justify-center items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-200 disabled:opacity-40 disabled:cursor-not-allowed transition-all shadow-sm"
+            >
+              {submitting ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  提交中...
+                </>
+              ) : (
+                <>
+                  立即生成
+                  <Send className="w-3 h-3 ml-0.5" />
+                </>
+              )}
+            </button>
+          </div>
         </div>
       </div>
     </div>

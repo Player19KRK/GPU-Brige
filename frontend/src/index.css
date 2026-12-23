@@ -38,3 +38,23 @@
   .studio-popover { animation: none; }
   .guide-slot, .guide-slot-over { transition: none; transform: none; }
 }
+
+.studio-gallery { container-type: inline-size; }
+.studio-jobs {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 27rem), 1fr));
+  align-items: start;
+  gap: 1rem;
+}
+.studio-outputs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: .75rem;
+}
+@container (41rem <= width < 55rem) {
+  .studio-jobs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container (min-width: 41rem) {
+  .studio-jobs .studio-excerpt { min-height: 2.5rem; }
+  .studio-jobs > .studio-batch { grid-column: span 2; }
+}

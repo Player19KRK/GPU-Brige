@@ -105,7 +105,7 @@ def test_react_reads_backend_and_receives_file_events(lab, tmp_path, png):
                     box.dispatchEvent(new Event('input', {bubbles:true}));
                 })()
             """)
-            evaluate("document.querySelector('button[title^=提交至大电脑]').click()")
+            evaluate("[...document.querySelectorAll('[data-prompt-console] button')].find(b=>b.textContent.trim()==='立即生成').click()")
             for _ in range(100):
                 ready = evaluate("[...document.querySelectorAll('article')].some(a=>a.innerText.includes('browser-shot') && a.querySelector('a[download]'))")
                 if ready:

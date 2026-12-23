@@ -54,10 +54,12 @@ class ComfyClient:
                     reason = details.get("exception_message", "节点执行失败").strip()
                     raise ValueError(f"{details.get('node_type', 'ComfyUI')} · {reason[:320]}")
             raise ValueError("ComfyUI 执行失败，请查看主机日志")
-        for output in entry.get("outputs", {}).values():
+        outputs = entry.get("outputs", {})
+        # LoadVideo can publish its input as a preview before SaveVideo finishes.
+        for output in ([outputs["save"]] if "save" in outputs else outputs.values()):
             for group in ("videos", "gifs", "images"):
                 for item in output.get(group, []):
-                    if isinstance(item, dict) and item.get("filename", "").lower().endswith(".mp4"):
+                    if isinstance(item, dict) and item.get("type") != "input" and item.get("filename", "").lower().endswith(".mp4"):
                         return {k: item[k] for k in ("filename", "subfolder", "type") if k in item}
         if status.get("completed"):
             raise ValueError("工作流完成但未输出 MP4，请检查视频保存节点")
@@ -73,6 +75,10 @@ class ComfyClient:
                     raise ValueError(f"ComfyUI 拒绝工作流 ({res.status_code}) {res.text[:900]}")
                 self.prompt_id = pid = res.json()["prompt_id"]
             item = None
+            sampling = False
+            upscaling = any(node["class_type"] in {"RelayVSRConditioning", "SeedVR2Conditioning",
+                                                   "ReCaVSRUpscale", "FlashVSRPlusUpscaleFrames"}
+                            for node in graph.values())
             while item is None:
                 try:
                     msg = await asyncio.wait_for(ws.recv(), timeout=2)
@@ -96,14 +102,23 @@ class ComfyClient:
                     raise ValueError(data.get("exception_message") or "ComfyUI 执行中断")
                 if kind == "execution_start":
                     report(5, "正在加载模型与素材...")
-                elif kind == "progress" and data.get("max", 0) > 0:
+                elif kind == "progress" and sampling and data.get("max", 0) > 0:
+                    text = "放大中" if upscaling else "正在渲染视频帧"
                     report(10 + int(80 * data["value"] / data["max"]),
-                           f"正在渲染视频帧 ({data['value']}/{data['max']} 步)")
+                           f"{text} ({data['value']}/{data['max']} 步)")
                 elif kind == "executing" and data.get("node") is not None:
                     cls = graph.get(str(data["node"]), {}).get("class_type", "")
-                    if "Sampler" in cls:
-                        report(10, "正在渲染视频画面...")
-                    if "VideoCombine" in cls or "SaveVideo" in cls:
+                    sampling = (("Sampler" in cls and cls != "KSamplerSelect")
+                                or cls in {"ReCaVSRUpscale", "FlashVSRPlusUpscaleFrames"})
+                    if sampling:
+                        report(10, "放大中" if upscaling else "正在渲染视频画面...")
+                    elif cls in {"MiniMaxH3ReferenceToVideo", "VAEEncode", "RelayVSRConditioning"}:
+                        report(7, "素材编码中" if cls != "MiniMaxH3ReferenceToVideo" else "提示词与素材编码中")
+                    elif cls == "VAEDecodeAudio":
+                        report(91, "音频解码中")
+                    elif cls in {"VAEDecode", "VAEDecodeTiled", "VSRDecode"}:
+                        report(91, "视频解码中")
+                    elif "VideoCombine" in cls or "SaveVideo" in cls:
                         report(94, "正在编码合成 MP4...")
                 elif kind == "execution_success" or (kind == "executing" and data.get("node") is None):
                     item = await self.history(pid)

@@ -28,6 +28,9 @@ class Mapper:
     def __init__(self, cfg):
         self.cfg = cfg
         config = cfg.workflows()
+        vsr = config.get("video_upscale")
+        if vsr:
+            self.vsr_root = BASE.parent / vsr["root"]
         self.matrix = config["resolution_matrix"]
         self.flows = {f["id"]: f for f in config["workflows"]}
         for flow in self.flows.values():
@@ -35,6 +38,9 @@ class Mapper:
                 flow["resolution_matrix"] = self.matrix
                 flow["duration_limits"] = config["duration_limits"]
                 flow["generation_profiles"] = config["generation_profiles"]
+                if vsr:
+                    flow["upscale_models"] = vsr["models"]
+                    flow["default_upscale"] = vsr["default"]
 
     def select(self, mode, workflow_id):
         for flow in self.flows.values():

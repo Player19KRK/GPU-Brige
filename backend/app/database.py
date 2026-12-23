@@ -39,7 +39,8 @@ class Database:
         columns = {r[1] for r in self.conn.execute("PRAGMA table_info(jobs)")}
         for key, spec in (("reference_image_path", "TEXT"), ("ref_image_size", "TEXT DEFAULT 'match'"),
                           ("extra_reference_paths", "TEXT DEFAULT '[]'"), ("direct_1080", "INTEGER DEFAULT 0"),
-                          ("sol_attention", "INTEGER DEFAULT 0"), ("generation_profile", "TEXT")):
+                          ("sol_attention", "INTEGER DEFAULT 0"), ("generation_profile", "TEXT"),
+                          ("upscale_model", "TEXT"), ("source_job_id", "TEXT"), ("source_index", "INTEGER")):
             if key not in columns:
                 self.conn.execute(f"ALTER TABLE jobs ADD COLUMN {key} {spec}")
 

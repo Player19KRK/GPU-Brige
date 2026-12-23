@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 
 from .system import readiness
-from ..schemas import AssetFile, CreateJob, Extract, VideoJob
+from ..schemas import AssetFile, CreateJob, Extract, UpscaleRequest, VideoJob
 from ..services.asset_service import safe
 from ..services.media_utils import last_frame
 
@@ -13,7 +13,9 @@ router = APIRouter(prefix="/api")
 
 
 @router.post("/jobs", response_model=VideoJob)
-async def create(req: CreateJob, request: Request):
+async def create(req: UpscaleRequest | CreateJob, request: Request):
+    if isinstance(req, UpscaleRequest):
+        return request.app.state.jobs.enlarge(req)
     return await submit(req, request, retry=False)
 
 
@@ -31,6 +33,9 @@ async def retry(jid: str, request: Request):
     original = request.app.state.db.get(jid)
     if original["status"] != "failed":
         raise HTTPException(409, "只有失败的任务可以重试")
+    if original.get("source_job_id"):
+        return request.app.state.jobs.enlarge(UpscaleRequest(source_job_id=original["source_job_id"],
+            output_index=original["source_index"], upscale_model=original["upscale_model"]))
     # Reuse the stored request, including the exact seed, without copying runtime state.
     return await submit(CreateJob.model_validate(original), request, retry=True)
 
@@ -91,6 +96,6 @@ async def output(jid: str, filename: str, request: Request, download: bool = Fal
     s = request.app.state
     target = safe(s.cfg.output_root, jid + "/" + filename)
     job = s.db.get(jid)
-    if filename not in {url.rsplit("/", 1)[-1] for o in job["outputs"] for url in (o["url"], o["thumbnail_url"])} or not target.is_file():
+    if filename not in {url.rsplit("/", 1)[-1] for o in job["outputs"] for url in (o["url"], o["thumbnail_url"], o.get("native_url")) if url} or not target.is_file():
         raise HTTPException(404, "找不到成品文件")
     return FileResponse(target, filename=filename if download else None)

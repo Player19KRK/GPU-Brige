@@ -30,17 +30,21 @@ def probe(cfg, path, *, require_audio=False):
     return video.get("width"), video.get("height"), float(duration) if duration else None
 
 
-def h3_output(cfg, path, job):
+def h3_output(cfg, path, job, *, allow_silent=False):
     data = json.loads(run([cfg.ffprobe_bin, "-v", "error", "-show_entries",
                            "stream=codec_type,width,height,duration,nb_frames,avg_frame_rate,start_time",
                            "-of", "json", str(path)]))
     streams = {s["codec_type"]: s for s in data["streams"]}
-    if "audio" not in streams or "video" not in streams:
+    if "video" not in streams or ("audio" not in streams and not allow_silent):
         raise ValueError("H3 成片缺少视频或音轨")
-    v, a = streams["video"], streams["audio"]
+    v, a = streams["video"], streams.get("audio")
     fps, duration = job["fps"], job["duration_sec"]
     if (v["width"], v["height"]) != (job["width"], job["height"]) or int(v["nb_frames"]) != duration * fps:
         raise ValueError("H3 成片尺寸或帧数与任务不符")
+    if a is None:
+        if v["avg_frame_rate"] != f"{fps}/1" or abs(float(v["duration"]) - duration) > 1 / fps:
+            raise ValueError("静音原片帧率或时长异常")
+        return dict(width=v["width"], height=v["height"], frames=int(v["nb_frames"]), duration_sec=float(v["duration"]))
     if (v["avg_frame_rate"] != f"{fps}/1" or abs(float(v["start_time"]) - float(a["start_time"])) > 1 / fps
             or max(abs(float(s["duration"]) - duration) for s in (v, a)) > 1 / fps
             or abs(float(v["duration"]) - float(a["duration"])) > 1 / fps):

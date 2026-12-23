@@ -18,7 +18,13 @@ flowchart LR
   end
 ```
 
-内置 MiniMax H3 文生视频、图生视频、外观参考图与可选首尾帧。支持 4–15 秒、24 fps、480p / 720p / 1080p。480p 和 720p 使用 832×480 和 1344×768 画布，去除对齐边缘后输出精确横竖比例。1080p 仅保留 4–5 秒实验直采。生成档位与分辨率独立，快速用 Pika 6 步和 SOL，均衡默认用 Pika 6 步全注意力，质量用裁剪版 H3 20 步和 SOL。通过 API 的 generation_profile 传 fast、balanced 或 quality。实际可用规格取决于显存、驱动和模型兼容性。单人或互相信任的小组共用一套素材和任务，配对成员拥有完整操作权限。
+内置 MiniMax H3 文生视频、图生视频、外观参考图与可选首尾帧。支持 4–15 秒、24 fps、480p / 720p / 1080p。480p 和 720p 使用 832×480 和 1344×768 画布，去除对齐边缘后输出精确横竖比例。1080p 默认支持 4–5 秒实验直采，配置独立超分服务后可先生成 4–15 秒的 720p 原片，再放大到 1080p。生成档位与分辨率独立，快速用 Pika 6 步和 SOL，均衡默认用 Pika 6 步全注意力，质量用裁剪版 H3 20 步和 SOL。通过 API 的 generation_profile 传 fast、balanced 或 quality。实际可用规格取决于显存、驱动和模型兼容性。单人或互相信任的小组共用一套素材和任务，配对成员拥有完整操作权限。
+
+## 生成时间和进度
+
+「立即生成」旁会随档位、时长、分辨率、超分模型和条数更新预计用时。多条任务显示整批时间，不含排队。估算优先参考相近的历史记录，缺少样本时使用参考机的耗时，首次加载模型或更换显卡后可能有偏差。队列按实际节点显示加载、生成、解码、编码和放大等阶段。超过估计时间时会继续显示已耗时。
+
+作品列表按窗口宽度分栏。长提示词默认收起，点「展开」可查看全文，复用参数会带回完整提示词。
 
 ## 参考图与素材库
 
@@ -107,6 +113,30 @@ python models.py "C:\ComfyUI\models" --download
 | `vae` | `minimax_h3_video_vae_int8_convrot.safetensors`、`minimax_h3_audio_vae_fp32.safetensors` |
 
 刷新或重启 ComfyUI，再运行 `python bridge.py doctor`。它核对队列、23 类节点与 5 项模型名称，不加载权重。模型位于子目录时，请按 ComfyUI 实际枚举名称调整 [H3 工作流](backend/workflows/h3_t2v.json)。缺节点先检查 ComfyUI 版本。显卡不支持相应量化格式时需要换用兼容工作流。`config/test-only.yaml` 和 `*_default.json` 是测试夹具。
+
+## 可选的 1080p 超分
+
+只需要原生生成时无需配置。启用前请在 GPU 主机单独启动一个仅监听本机 8197 端口的 ComfyUI，使用独立的输入和输出目录。主服务仍负责原生生成。两个服务共用显卡，工作台会在切换时按可用显存卸载空闲模型，请勿同时向这两个服务提交其他工作。
+
+1. 在超分实例中准备要使用的节点和权重。默认下载清单和 `doctor` 仅检查原生工作流。模型文件名及节点参数见 [vsr_graph.py](backend/app/services/vsr_graph.py)。
+2. 在 [config/h3.yaml](config/h3.yaml) 顶层添加下方配置。`root` 指向超分实例下包含 `input` 和 `output` 的目录。可用绝对路径，或相对于仓库根目录的路径。仅列出已安装的模型，`default` 需包含在 `models` 内。
+3. 重新构建前端并重启工作台。单击选中 1080p 后再次单击，或从其他档位双击 1080p，即可向上展开模型列表。合成结果保留原音轨，并可单独下载 720p 原片。历史作品可直接点「放大至 1080p」，只处理所选视频，不重新生成原片。
+
+```yaml
+video_upscale:
+  root: D:/ComfyUI-VSR
+  default: relayvsr
+  models: [relayvsr]
+```
+
+| 模型标识 | 超分实例需要的节点或模型 |
+| --- | --- |
+| `relayvsr` | RelayVSR 2× 的 INT8 权重、Flash VAE、RelayVSRConditioning 与 VSRDecode |
+| `seedvr2` | SeedVR2 7B INT8、FP16 VAE 及对应预处理、分块、合并、后处理节点 |
+| `recavsr` | ReCaVSRLoader、ReCaVSRUpscale 及对应的 transformer 权重 |
+| `flashvsr` | FlashVSRPlusModelLoader、FlashVSRPlusUpscaleFrames 及本地 base 权重 |
+
+API 新建 1080p 任务可指定 `upscale_model`。历史放大向 `POST /api/jobs` 提交 `source_job_id`、从 0 开始的 `output_index` 和可选的 `upscale_model`。移除 `video_upscale` 并重启工作台可恢复实验直采。
 
 ## 给 Agent 的接口
 

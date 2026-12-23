@@ -1,3 +1,4 @@
+import { approximateTime, estimateSeconds } from './lib/generationTime';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AspectRatio,
@@ -14,6 +15,7 @@ import {
   SystemStatus,
   ToastMessage,
   VideoJob,
+  Upscaler,
   WorkflowPreset,
   WsEvent,
 } from './types/studio';
@@ -71,6 +73,7 @@ export default function App() {
   const referenceSlot = references[0];
   const plan = useReferencePlan(references, api, config.demoMode);
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>('16:9');
+  const [upscaler, setUpscaler] = useState<Upscaler>();
   const [quality, setQuality] = useState<QualityTier>('480p');
   const [count, setCount] = useState<BatchCount>(1);
   const [motionStrength, setMotionStrength] = useState(5);
@@ -403,23 +406,35 @@ export default function App() {
     fetchAssets();
   };
 
+  const generationParams = {
+    mode, duration_sec: duration, aspect_ratio: aspectRatio, quality, count,
+    ref_image_size: guidedMode && referenceSlot ? refSize : 'match' as const,
+    generation_profile: preset?.generation_profiles ? profile : undefined,
+    upscale_model: quality === '1080p' && preset?.upscale_models?.length ? upscaler ?? preset.default_upscale : undefined,
+  };
+  const estimatedSeconds = preset ? estimateSeconds({
+    ...generationParams, workflow_id: preset.id, referenceCount: guidedMode ? plan.outputCount : 0,
+  }, jobs) : null;
+
+  const showSubmitted = (job: VideoJob, message: string) => {
+    setJobs(prev => prev.some(item => item.id === job.id) ? prev : [job, ...prev]);
+    const seconds = estimateSeconds(job, jobs);
+    const busy = jobs.some(item => item.id !== job.id && (item.status === 'running' || item.status === 'queued'));
+    const estimate = seconds ? '，预计生成用时 ' + approximateTime(seconds) + (busy ? '（不含排队）' : '') : '';
+    pushToast(message + estimate, 'success');
+  };
+
   const handleSubmitJob = async () => {
     setSubmitting(true);
     try {
       const paths = guidedMode ? await plan.paths() : [];
-      await api.createJob({
-        mode,
+      const job = await api.createJob({
+        ...generationParams,
         prompt: prompt.trim(),
         negative_prompt: limits ? "" : negativePrompt.trim(),
-        duration_sec: duration,
-        aspect_ratio: aspectRatio,
-        quality,
-        count,
         start_frame_path: mode === 'i2v' || mode === 'flf2v' ? startSlot?.path ?? null : null,
         reference_image_path: paths[0] ?? null,
         extra_reference_paths: paths.slice(1),
-        ref_image_size: guidedMode && referenceSlot ? refSize : 'match',
-        generation_profile: preset?.generation_profiles ? profile : undefined,
         end_frame_path: guidedMode || mode === 'flf2v' ? endSlot?.path ?? null : null,
         reference_video_path: mode === 'v2v' ? refVideoSlot?.path ?? null : null,
         workflow_id: workflowId || null,
@@ -427,7 +442,7 @@ export default function App() {
         seed: seedText.trim() ? Number(seedText.trim()) : null,
         source: 'web',
       });
-      pushToast('任务已提交到大电脑算力队列', 'success');
+      showSubmitted(job, '已提交');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '提交任务失败', 'error');
     } finally {
@@ -438,8 +453,7 @@ export default function App() {
   const handleRetryJob = async (job: VideoJob) => {
     try {
       const next = await api.retryJob(job);
-      setJobs(prev => prev.some(item => item.id === next.id) ? prev : [next, ...prev]);
-      pushToast('已按原参数重新提交，当前草稿已保留', 'success');
+      showSubmitted(next, '已重新提交');
       return true;
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '重试提交失败，请检查任务队列', 'error');
@@ -453,6 +467,7 @@ export default function App() {
     setDuration(job.duration_sec);
     setAspectRatio(job.aspect_ratio);
     setQuality(job.quality);
+    setUpscaler(job.upscale_model ?? undefined);
     setCount(job.count);
     setMotionStrength(job.motion_strength);
     setWorkflowId(job.workflow_id);
@@ -589,9 +604,18 @@ export default function App() {
               pushToast('已发送取消指令', 'info');
             }}
             onDeleteJob={async (id) => {
-              await api.deleteJob(id);
+              try { await api.deleteJob(id); }
+              catch (err) { pushToast(err instanceof Error ? err.message : '删除失败', 'error'); return; }
               setJobs((prev) => prev.filter((j) => j.id !== id));
               pushToast('已删除任务记录', 'info');
+            }}
+            presets={workflows}
+            onUpscale={async (job, index, model) => {
+              try {
+                showSubmitted(await api.upscaleJob(job.id, index, model), '已提交 1080p 超分');
+              } catch (err) {
+                pushToast(err instanceof Error ? err.message : '提交超分失败', 'error');
+              }
             }}
             onRetryJob={handleRetryJob}
             onRemixJob={handleRemixJob}
@@ -600,12 +624,15 @@ export default function App() {
           />
 
           <PromptConsole
+            estimatedSeconds={estimatedSeconds}
             mode={mode}
             prompt={prompt}
             negativePrompt={negativePrompt}
             duration={duration}
             aspectRatio={aspectRatio}
             quality={quality}
+            upscaler={upscaler}
+            onUpscalerChange={setUpscaler}
             count={count}
             motionStrength={motionStrength}
             seedText={seedText}

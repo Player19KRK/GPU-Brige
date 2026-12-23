@@ -10,6 +10,8 @@ import httpx
 from fastapi import HTTPException
 
 from ..database import now
+from ..schemas import CreateJob
+from .upscale import LABELS, upscale
 from . import media_utils as media
 from .asset_service import safe
 from .workflow_mapper import REQUIRED, SLOTS
@@ -63,15 +65,56 @@ class Jobs:
             if not path.is_file() or media.TYPES.get(path.suffix.lower()) != "image":
                 raise HTTPException(422, f"参考图 {index + 2} 不存在或类型错误")
             params["extra_reference_paths"][index] = s.assets.rel(path)
-        width, height, frames = s.mapper.dimensions(flow, req, retry=retry)
+        enhance = req.quality == "1080p" and flow.get("upscale_models") and not req.direct_1080
+        if req.upscale_model and not enhance:
+            raise HTTPException(422, "当前任务不支持超分")
+        if enhance:
+            params["upscale_model"] = self.select_upscaler(flow, req.upscale_model)
+            native = req.model_copy(update={"quality": "720p"})
+            _, _, frames = s.mapper.dimensions(flow, native, retry=retry)
+            width, height = s.mapper.matrix["1080p"][req.aspect_ratio]
+        else:
+            width, height, frames = s.mapper.dimensions(flow, req, retry=retry)
         if "generation_profiles" in flow:
             if req.sol_attention and "generation_profile" not in req.model_fields_set:
                 params["generation_profile"] = "fast"
             params["sol_attention"] = flow["generation_profiles"][params["generation_profile"]]["sol"]
-            params["direct_1080"] = req.quality == "1080p"
+            params["direct_1080"] = req.quality == "1080p" and not enhance
+        return self.enqueue(params, flow, width, height, frames)
+
+    @staticmethod
+    def select_upscaler(flow, model):
+        chosen = model or flow.get("default_upscale")
+        if chosen not in flow.get("upscale_models", []):
+            raise HTTPException(422, "当前工作流未启用该超分模型")
+        return chosen
+
+    def enlarge(self, req):
+        s = self.s
+        parent = s.db.get(req.source_job_id)
+        flow = s.mapper.select(parent["mode"], parent["workflow_id"])
+        model = self.select_upscaler(flow, req.upscale_model)
+        if parent["status"] != "completed" or parent["quality"] == "1080p":
+            raise HTTPException(409, "请选择已完成的 480p 或 720p 作品")
+        if req.output_index >= len(parent["outputs"]):
+            raise HTTPException(404, "找不到指定的视频")
+        out = parent["outputs"][req.output_index]
+        if not safe(s.cfg.output_root, parent["id"] + "/" + out["filename"]).is_file():
+            raise HTTPException(404, "原片已移除")
+        params = CreateJob.model_validate(parent).model_dump()
+        params.update(source_job_id=parent["id"], source_index=req.output_index, seed=out["seed"], count=1,
+                      quality="1080p", direct_1080=False, upscale_model=model, source="web")
+        width, height = s.mapper.matrix["1080p"][parent["aspect_ratio"]]
+        return self.enqueue(params, flow, width, height, parent["duration_sec"] * parent["fps"])
+
+    def enqueue(self, params, flow, width, height, frames):
+        s = self.s
+        params.setdefault("source_job_id", None)
+        params.setdefault("source_index", None)
+        seed = params.pop("seed")
         created = now()
         job = dict(params, id="job_" + created[:10].replace("-", "") + "_" + uuid4().hex[:16],
-                   workflow_id=flow["id"], seed=req.seed if req.seed is not None else secrets.randbits(32),
+                   workflow_id=flow["id"], seed=seed if seed is not None else secrets.randbits(32),
                    width=width, height=height, frames=frames, fps=flow["fps"], status="queued",
                    progress=0, stage_text="等待算力空闲...", current_batch=0, outputs=[], error=None,
                    created_at=created, started_at=None, completed_at=None)
@@ -117,7 +160,14 @@ class Jobs:
         flow = s.mapper.flows[job["workflow_id"]]
         directory = safe(s.cfg.output_root, jid)
         directory.mkdir(exist_ok=True)
-        values = await s.mapper.values(job, s.assets, s.comfy)
+        model = job.get("upscale_model")
+        parent = s.db.get(job["source_job_id"]) if job.get("source_job_id") else None
+        if not parent:
+            native = job
+            if model:
+                width, height = s.mapper.matrix["720p"][job["aspect_ratio"]]
+                native = dict(job, quality="720p", width=width, height=height)
+            values = await s.mapper.values(native, s.assets, s.comfy)
         outputs = []
         last = 0
         for i in range(job["count"]):
@@ -132,7 +182,7 @@ class Jobs:
                 s.hub.emit("job_progress", dict(changes, job_id=jid, total_batch=job["count"]))
 
             report(0, "准备提交工作流")
-            graph = s.mapper.graph(flow, values, seed)
+            graph = {} if parent else s.mapper.graph(flow, values, seed)
             sample = {}
             if "audio_trim" in graph:
                 canvas = graph["h_ref"]["inputs"]
@@ -143,12 +193,28 @@ class Jobs:
                     schedule=graph["h_sigmas"]["inputs"], vae=graph["h_vae"]["inputs"]["vae_name"],
                     model=graph["h_unet"]["inputs"]["unet_name"], lora=graph.get("h_pika", {}).get("inputs", {}).get("lora_name"),
                     sol_attention="sparse" in graph, ref_image_size=job["ref_image_size"],
-                    direct_1080=job["direct_1080"], quality=job["quality"]))
+                    direct_1080=job["direct_1080"], quality=native["quality"]))
             filename = f"{jid}_{i}.mp4"
             dest = directory / filename
             temp = directory / (filename + ".tmp")
             try:
-                await asyncio.wait_for(s.comfy.render(graph, temp, report), s.cfg.job_timeout_sec)
+                if parent:
+                    item = parent["outputs"][job["source_index"]]
+                    source = safe(s.cfg.output_root, parent["id"] + "/" + item["filename"])
+                elif model:
+                    source = directory / f"{jid}_{i}_720p.mp4"
+                    await asyncio.wait_for(s.comfy.render(graph, temp,
+                        lambda pct, text: report(pct * 7 // 10, "720p · " + text)), s.cfg.job_timeout_sec)
+                    temp.replace(source)
+                    await asyncio.to_thread(media.h3_output, s.cfg, source, native)
+                    sample["native_url"] = f"/api/outputs/{jid}/{source.name}"
+                    s.comfy.prompt_id = None
+                else:
+                    await asyncio.wait_for(s.comfy.render(graph, temp, report), s.cfg.job_timeout_sec)
+                if model:
+                    base = 0 if parent else 70
+                    await upscale(s, job, source, temp, lambda pct, text: report(
+                        base + pct * (100 - base) // 100, LABELS[model] + " · " + text))
                 temp.replace(dest)
             except asyncio.TimeoutError:
                 await s.comfy.abort()
@@ -158,8 +224,8 @@ class Jobs:
             thumb = directory / f"{dest.stem}_thumb.jpg"
             def metadata():
                 media.thumbnail(s.cfg, dest, thumb)
-                if sample:
-                    return media.h3_output(s.cfg, dest, job)
+                if sample or model:
+                    return media.h3_output(s.cfg, dest, job, allow_silent=bool(parent))
                 width, height, duration = media.probe(s.cfg, dest)
                 return dict(width=width, height=height, duration_sec=duration)
             # Let the file handles close before an overlapping delete can remove the folder.
@@ -172,8 +238,8 @@ class Jobs:
             outputs.append(dict(index=i, filename=filename, url=url + filename,
                                 download_url=url + filename + "?download=1", thumbnail_url=url + thumb.name,
                                 **actual, **sample, size_bytes=dest.stat().st_size, seed=seed))
-            if sample:
-                record_h3(s.cfg.data_dir, jid, i, "output", actual)
+            if sample or model:
+                record_h3(s.cfg.data_dir, jid, i, "output", dict(actual, upscale_model=model, source_job_id=job.get("source_job_id")))
             s.db.update(jid, outputs=outputs)
         s.db.update(jid, status="completed", progress=100, stage_text="视频生成完成", completed_at=now())
         s.hub.emit("job_completed", s.db.get(jid))
@@ -211,6 +277,8 @@ class Jobs:
 
     async def delete(self, jid):
         async with self.lock:
+            if self.s.db.conn.execute("SELECT 1 FROM jobs WHERE source_job_id=? AND status IN ('queued','running')", (jid,)).fetchone():
+                raise HTTPException(409, "原片正在排队或超分，暂时不能删除")
             await self.cancel_locked(jid)
             directory = safe(self.s.cfg.output_root, jid)
             if directory.exists():

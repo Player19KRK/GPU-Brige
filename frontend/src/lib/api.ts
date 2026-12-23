@@ -6,6 +6,7 @@ import {
   MediaFilter,
   StudioConfig,
   SystemStatus,
+  Upscaler,
   VideoJob,
   WorkflowPreset,
   WsEvent,
@@ -208,6 +209,12 @@ export class StudioApiClient {
     return this.request<VideoJob>('/api/jobs', {
       method: 'POST',
       body: JSON.stringify({ ...req, source: req.source ?? 'web' }),
+    });
+  }
+
+  async upscaleJob(source_job_id: string, output_index: number, upscale_model: Upscaler): Promise<VideoJob> {
+    return this.request<VideoJob>('/api/jobs', {
+      method: 'POST', body: JSON.stringify({ source_job_id, output_index, upscale_model }),
     });
   }
 
